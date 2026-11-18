@@ -16,7 +16,7 @@ function RichResponse(props: import('./RichResponse.tsx').RichProps) {
 import { activeToolCalls, toolCommand, responseParts } from '@harnessrc/protocol';
 import { SessionPermissions } from './SessionPermissions.tsx';
 import { watchMobileBack } from './navigation.ts';
-import { NativeMediaGallery, MediaPreviewProvider } from './NativeMedia.tsx';
+import { NativeMediaGallery, MediaPreviewProvider, ToolMediaStrip } from './NativeMedia.tsx';
 import { notifyEvent } from './notifications.ts';
 import { DshQuestions } from './DshQuestions.tsx';
 import { SessionRow, sessionLabel } from './SessionActions.tsx';
@@ -1869,20 +1869,23 @@ function EventCard({ event, deliveryLabel }: { event: Event; deliveryLabel?: str
     const calls = activities.filter((e) => e.kind === 'tool.invocation');
     const names = [...new Set(calls.map((e) => toolLabel(String(e.data.tool ?? 'Tool'))))];
     return (
-      <details className="activity-group">
-        <summary>
-          <ChevronRight size={16} aria-hidden="true" />
-          <span>
-            {calls.length
-              ? `${calls.length} ${calls.length === 1 ? 'action' : 'actions'}`
-              : 'Agent activity'}
-            {names.length ? ` · ${names.slice(0, 3).join(', ')}` : ''}
-          </span>
-        </summary>
-        {activities.map((e) => (
-          <EventCard key={e.id} event={e} />
-        ))}
-      </details>
+      <>
+        <details className="activity-group">
+          <summary>
+            <ChevronRight size={16} aria-hidden="true" />
+            <span>
+              {calls.length
+                ? `${calls.length} ${calls.length === 1 ? 'action' : 'actions'}`
+                : 'Agent activity'}
+              {names.length ? ` · ${names.slice(0, 3).join(', ')}` : ''}
+            </span>
+          </summary>
+          {activities.map((e) => (
+            <EventCard key={e.id} event={e} />
+          ))}
+        </details>
+        <ToolMediaStrip events={calls} />
+      </>
     );
   }
   if (['user.message', 'assistant.message', 'assistant.delta'].includes(event.kind))

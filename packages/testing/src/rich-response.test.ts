@@ -150,3 +150,16 @@ test('API rate limits do not block the public bundles needed to load the app', a
     await f.close();
   }
 });
+
+test('images and videos an agent opens with a view tool become viewable tiles; other reads do not', () => {
+  const read = (tool: string, input: unknown) =>
+    nativeFiles({ kind: 'tool.invocation', data: { tool, input } }).map((f) => f.path);
+  assert.deepEqual(read('Read', { file_path: '/tmp/shot.png' }), ['/tmp/shot.png']);
+  assert.deepEqual(read('view_image', JSON.stringify({ path: '/tmp/clip.mp4' })), [
+    '/tmp/clip.mp4',
+  ]);
+  assert.deepEqual(read('read', { path: '/tmp/a.webp' }), ['/tmp/a.webp']);
+  assert.deepEqual(read('Read', { file_path: '/home/me/.env' }), []);
+  assert.deepEqual(read('Read', { file_path: 'relative.png' }), []);
+  assert.deepEqual(read('Bash', { command: 'cat /tmp/shot.png', file_path: '/tmp/shot.png' }), []);
+});

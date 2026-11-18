@@ -260,6 +260,66 @@ export function NativeMediaGallery({ event }: { event: Event }) {
   );
 }
 
+/** Images and videos an agent opened, shown as tappable tiles under its collapsed activity. */
+export function ToolMediaStrip({ events }: { events: Event[] }) {
+  const items = events.filter((e) => nativeFiles(e).length);
+  if (!items.length) return null;
+  return (
+    <div className="tool-media-strip" aria-label="Files the agent viewed">
+      {items.slice(-12).map((e) => (
+        <ToolMediaTile key={e.id} event={e} />
+      ))}
+    </div>
+  );
+}
+function ToolMediaTile({ event }: { event: Event }) {
+  const file = nativeFiles(event)[0];
+  const name = file.path.split('/').pop() || 'file';
+  const image = mediaKind(file.path) === 'image';
+  const showPreview = useContext(PreviewContext);
+  const [url, setUrl] = useState('');
+  const query = useQuery({
+    queryKey: ['native-media', event.sessionId, event.id, 0],
+    queryFn: () => downloadNativeFile(event.sessionId, event.id, 0),
+    enabled: image,
+    staleTime: Infinity,
+    retry: false,
+  });
+  useEffect(() => {
+    if (!query.data) return;
+    const value = URL.createObjectURL(query.data);
+    setUrl(value);
+    return () => URL.revokeObjectURL(value);
+  }, [query.data]);
+  if (!image)
+    return (
+      <video
+        className="tool-media-tile"
+        controls
+        playsInline
+        preload="metadata"
+        aria-label={name}
+        src={nativeMediaUrl(event.sessionId, event.id, 0)}
+      />
+    );
+  return (
+    <button
+      type="button"
+      className="tool-media-tile"
+      aria-label={`View ${name}`}
+      title={file.path}
+      disabled={!query.data}
+      onClick={() => query.data && showPreview({ blob: query.data, title: name, name })}
+    >
+      {url ? (
+        <img src={url} alt={name} />
+      ) : (
+        <span role="status">{query.isError ? 'Unavailable' : 'Loading…'}</span>
+      )}
+    </button>
+  );
+}
+
 export function NativeFileLink({
   event,
   index,

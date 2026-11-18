@@ -10,8 +10,24 @@ const downloadable =
   /\.(png|jpe?g|webp|gif|avif|mp4|m4v|webm|mov|mp3|m4a|wav|ogg|flac|aac|json|csv|tsv|txt|md|pdf|zip|tar|gz|yaml|yml|html|svg|docx|xlsx|pptx|py|js|ts)$/i;
 const validPath = (path: string) =>
   path.startsWith('/') && !path.startsWith('//') && !path.includes('\0');
-/** Only explicit native publications or named assistant file references grant reads. */
+const viewTools = /^(read|view_image|view)$/i;
+/** Only explicit native publications, named assistant file references, and images or videos
+ * the agent itself opened with a file-view tool grant reads. */
 export function nativeFiles(event: Pick<SourceEvent, 'kind' | 'data'>): NativeFile[] {
+  if (event.kind === 'tool.invocation') {
+    if (!viewTools.test(String(event.data.tool ?? ''))) return [];
+    let input: any = event.data.input;
+    if (typeof input === 'string')
+      try {
+        input = JSON.parse(input);
+      } catch {
+        return [];
+      }
+    const path = input?.file_path ?? input?.path ?? input?.image_path;
+    return typeof path === 'string' && validPath(path) && /^(image|video)$/.test(mediaKind(path))
+      ? [{ path, description: '' }]
+      : [];
+  }
   if (event.kind === 'artifact.created' && Array.isArray(event.data.nativeFiles))
     return event.data.nativeFiles
       .filter(

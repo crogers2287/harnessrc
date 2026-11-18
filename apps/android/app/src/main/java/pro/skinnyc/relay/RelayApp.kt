@@ -50,6 +50,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import io.noties.markwon.Markwon
 import io.noties.markwon.ext.strikethrough.StrikethroughPlugin
 import io.noties.markwon.ext.tables.TablePlugin
@@ -754,6 +756,7 @@ fun Message(vm: RelayModel, event: ChatEvent) {
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
+            ToolMediaStrip(vm, listOf(event))
         }
         return
     }
@@ -863,6 +866,47 @@ fun ActivityGroup(vm: RelayModel, events: List<ChatEvent>) {
         }
         if (expanded) Column(Modifier.padding(start = 12.dp)) {
             events.forEach { event -> key(event.id) { Message(vm, event) } }
+        } else ToolMediaStrip(vm, events)
+    }
+}
+
+/** Images and videos an agent opened, as tappable tiles under its activity. */
+@Composable
+fun ToolMediaStrip(vm: RelayModel, events: List<ChatEvent>) {
+    val items = events.filter { it.kind == "tool.invocation" }
+        .mapNotNull { e -> conversationFiles(e.kind, e.body).firstOrNull()?.let { e to it.str("path") } }
+        .takeLast(12)
+    if (items.isEmpty()) return
+    var open by remember { mutableStateOf<Pair<ChatEvent, String>?>(null) }
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items.forEach { (event, path) ->
+            val name = path.substringAfterLast('/')
+            Box(
+                Modifier.size(112.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .clickable(onClickLabel = "Open $name") { open = event to path },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (mediaType(path) == "image")
+                    AsyncImage(
+                        model = vm.api.base + "/api/sessions/${vm.selected}/media/${event.id}/0",
+                        contentDescription = name,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                else Icon(Icons.Outlined.PlayArrow, "Play $name", Modifier.size(40.dp))
+            }
+        }
+    }
+    open?.let { (event, path) ->
+        Dialog(onDismissRequest = { open = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Box(Modifier.fillMaxWidth().padding(12.dp)) {
+                MediaCard(vm, "/api/sessions/${vm.selected}/media/${event.id}/0", path.substringAfterLast('/'), "", mediaType(path) == "image")
+            }
         }
     }
 }
