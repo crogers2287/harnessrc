@@ -10,6 +10,14 @@ import org.junit.Test
 
 class ProtocolTest {
     @Test
+    fun compactionContinuationCollapsesToContextNotice() {
+        val text = "This session is being continued from a previous conversation that ran out of context. Summary: Stage 1."
+        assertEquals("Context compacted", compactNotice(text, false)?.title)
+        assertEquals("Context compacted", compactNotice("Summary only", true)?.title)
+        assertNull(compactNotice("Why did it say \"This session is being continued from a previous conversation that ran out of context.\"?", false))
+    }
+
+    @Test
     fun taskNotificationRetainsResultWithoutTransportMarkup() {
         val notice =
             taskNotice(

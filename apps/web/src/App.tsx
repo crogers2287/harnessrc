@@ -1816,7 +1816,9 @@ function EventCard({ event, deliveryLabel }: { event: Event; deliveryLabel?: str
   const data = event.data;
   const nativeText = String(data.text ?? '');
   const presentation =
-    event.kind === 'user.message' ? presentUserMessage(nativeText) : { text: nativeText };
+    event.kind === 'user.message'
+      ? presentUserMessage(nativeText, data.compactSummary === true)
+      : { text: nativeText };
   const text = presentation.text;
   const [copyError, setCopyError] = useState('');
   const [copied, setCopied] = useState(false);

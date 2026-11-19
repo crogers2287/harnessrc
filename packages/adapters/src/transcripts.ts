@@ -39,6 +39,7 @@ function source(
         : {}),
       ...(record.promptId ? { nativePromptId: record.promptId } : {}),
       ...(record.isMeta ? { nativeMeta: true } : {}),
+      ...(record.isCompactSummary === true ? { compactSummary: true } : {}),
     },
     timestamp: typeof record.timestamp === 'string' ? record.timestamp : new Date(0).toISOString(),
     raw: record,

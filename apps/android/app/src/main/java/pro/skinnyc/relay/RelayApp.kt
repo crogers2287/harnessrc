@@ -701,7 +701,7 @@ fun Chat(vm: RelayModel, modifier: Modifier, activityOnly: Boolean = false) {
 @Composable
 fun Message(vm: RelayModel, event: ChatEvent) {
     val user = event.kind == "user.message"
-    val notice = if (user) taskNotice(event.text) else null
+    val notice = if (user) compactNotice(event.text, event.body.optBoolean("compactSummary")) ?: taskNotice(event.text) else null
     if (notice != null) {
         var expanded by remember(event.id) { mutableStateOf(false) }
         Column {
