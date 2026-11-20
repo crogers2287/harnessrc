@@ -72,22 +72,24 @@ export function ComposerStatus({ session }: { session: SessionView }) {
         <button onClick={() => setPanel('usage')} aria-label="Token usage">
           {usage.data?.supported
             ? `${number(usage.data.contextUsed ?? usage.data.total)}${usage.data.contextWindow ? ` / ${number(usage.data.contextWindow)}` : ''} tokens`
-            : 'Tokens: not reported'}
+            : 'Tokens'}
         </button>
         <button
           onClick={() => setPanel('model')}
           aria-label="Quick model settings"
           title={current?.model || session.model}
         >
-          Model: {current?.model || session.model || 'Not reported'}
+          {current?.model || session.model ? `Model: ${current?.model || session.model}` : 'Model'}
         </button>
         <button onClick={() => setPanel('thinking')} aria-label="Quick thinking settings">
-          Think:{' '}
-          {current?.reasoningEffort ||
-            (selected?.reasoningEfforts?.length ? 'Default' : 'Not exposed')}
+          {current?.reasoningEffort
+            ? `Think: ${current.reasoningEffort}`
+            : selected?.reasoningEfforts?.length
+              ? 'Think: Default'
+              : 'Think'}
         </button>
         <button onClick={() => setPanel('permissions')} aria-label="Quick permission settings">
-          {permissions.data?.currentName || permissions.data?.current || 'Permissions: not exposed'}
+          {permissions.data?.currentName || permissions.data?.current || 'Permissions'}
         </button>
         {mode.data?.supported && (
           <button onClick={() => setPanel('mode')} aria-label="Quick agent mode">

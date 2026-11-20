@@ -1249,8 +1249,8 @@ function Conversation({
             <h2 title={sessionLabel(session)}>{sessionLabel(session)}</h2>
             <span className="header-model">
               {agentLabel(session.harness)}
-              {session.agentPreset ? ` · ${session.agentPreset}` : ''} ·{' '}
-              {session.model || 'Model unknown'} <span aria-hidden="true">⌄</span>
+              {session.agentPreset ? ` · ${session.agentPreset}` : ''}
+              {session.model ? ` · ${session.model}` : ''} <span aria-hidden="true">⌄</span>
             </span>
           </button>
         </div>
@@ -1297,10 +1297,13 @@ function Conversation({
           <MoreHorizontal size={23} />
         </IconButton>
       </header>
-      {conversationNavigation}
-      <div className="chat-context-strip">
-        <Status status={session.status} />
-        <span title={session.cwd}>{session.cwd || 'Directory not reported'}</span>
+      {/* One row under the title: conversation picker, Chat/Activity, status and folder. */}
+      <div className="conversation-subbar">
+        {conversationNavigation}
+        <div className="chat-context-strip">
+          <Status status={session.status} />
+          {session.cwd && <span title={session.cwd}>{session.cwd}</span>}
+        </div>
       </div>
       {connection !== 'connected' && (
         <div className="connection-banner" role="status">
@@ -2395,7 +2398,9 @@ function SessionDetails({
             </button>
           )}
           {s.canManage && (
-            <button onClick={() => setSwap(true)}>Change provider / resume harness</button>
+            <button aria-expanded={swap} onClick={() => setSwap((v) => !v)}>
+              Switch provider or harness
+            </button>
           )}
           {['idle', 'done'].includes(s.status) && s.capabilities.queueTask && (
             <button onClick={onContinue}>Continue in chat</button>
@@ -2403,9 +2408,11 @@ function SessionDetails({
         </div>
       </section>
       {swap && (
-        <Dialog title="Change provider / resume harness" close={() => setSwap(false)}>
+        // Inline, not a modal: details is already a pane, and stacked windows were the main complaint.
+        <section className="details-inline" aria-label="Switch provider or harness">
+          <h3>Switch provider or harness</h3>
           <ProviderSwap session={s} close={() => setSwap(false)} />
-        </Dialog>
+        </section>
       )}
       {isSaved(s) ? (
         <span className="saved-session-label">Saved session</span>
@@ -2419,8 +2426,8 @@ function SessionDetails({
         {[
           ['Agent', s.harness],
           ...(s.agentPreset ? [['Agent profile', s.agentPreset]] : []),
-          ['Model', s.model || 'Model unknown'],
-          ['Provider', provider.data?.currentProvider || 'Not reported by this harness'],
+          ['Model', s.model],
+          ['Provider', provider.data?.currentProvider],
           ['Host', s.hostId],
           ['Workspace', s.workspaceId],
           ['Working directory', s.cwd],
@@ -2436,12 +2443,15 @@ function SessionDetails({
                   : 'Observation',
           ],
           ['Native session', s.nativeSessionId],
-        ].map(([label, value]) => (
-          <div key={label}>
-            <dt>{label}</dt>
-            <dd>{value}</dd>
-          </div>
-        ))}
+        ]
+          // A blank field says nothing; leave it out instead of printing "not reported".
+          .filter(([, value]) => value)
+          .map(([label, value]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
       </dl>
       {s.diagnostic && (
         <p className="diagnostic">
