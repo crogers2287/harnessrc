@@ -107,3 +107,20 @@ namespace discovery to execute AI Session Search's read-only `get_index_status`
 and returned a final reply without another compaction. This verifies the
 specific repeated-prefix loop; it does not complete the separate personality
 investigation or certify every possible future workflow.
+
+## Continue in another harness
+
+Provider swap stays within one harness (Codex to Codex, Claude to Claude). To
+move work to a different harness, use **Continue in another harness** in the
+same dialog. The gateway (`POST /api/sessions/:id/handoff`, launch-admin only)
+builds a bounded transcript of the session, asks the first helper connection's
+default model for a handoff report in fixed sections (goal, current state,
+decisions, failed approaches, in progress, next steps, open questions), and
+wraps it in a continuation prompt naming the original cwd, harness, Relay
+session ID and native transcript path. If the model is unavailable, a
+deterministic digest is used instead and the reason is shown.
+
+Nothing is launched automatically. The web client opens New session with the
+cwd, name and prompt prefilled; the user picks the harness, model and
+permissions and confirms the launch as usual. The original session is left
+untouched.

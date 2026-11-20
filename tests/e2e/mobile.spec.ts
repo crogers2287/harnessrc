@@ -2649,7 +2649,7 @@ test('long-press provider swap chooses model and permissions and retains the exa
   await page.waitForTimeout(550);
   await page.mouse.up();
   const sheet = page.locator('dialog.session-action-sheet');
-  await sheet.getByRole('button', { name: 'Swap provider', exact: true }).click();
+  await sheet.getByRole('button', { name: 'Switch provider or harness', exact: true }).click();
   await expect(sheet.getByRole('combobox', { name: 'Provider', exact: true })).toHaveValue('proxy');
   await sheet
     .getByRole('combobox', { name: 'Permissions after restart', exact: true })

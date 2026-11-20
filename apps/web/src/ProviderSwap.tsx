@@ -22,6 +22,56 @@ type Request = {
   permission?: string;
   confirm: true;
 };
+/** Start a new session in any harness, seeded with a compaction report of this one. */
+export function HandoffButton({ session: s }: { session: SessionView }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function draft() {
+    setBusy(true);
+    setError('');
+    try {
+      const value = await api<{ cwd: string; name: string; prompt: string; diagnostic?: string }>(
+        `/api/sessions/${s.id}/handoff`,
+        { method: 'POST', body: '{}' },
+      );
+      sessionStorage.setItem(
+        'relay-launch-draft',
+        JSON.stringify({
+          requestId: crypto.randomUUID(),
+          profileId: '',
+          cwd: value.cwd,
+          name: `${value.name} (handoff)`.slice(0, 80),
+          model: '',
+          prompt: value.prompt,
+        }),
+      );
+      sessionStorage.removeItem('relay-launch-pending');
+      history.pushState({}, '', '/?view=new');
+      dispatchEvent(new PopStateEvent('popstate'));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="handoff">
+      <p>
+        <strong>Continue in another harness.</strong> Summarizes this conversation into a handoff
+        report and opens a new session in the same folder with it as the first prompt. Pick any
+        agent and model, and review the prompt before starting. This session stays as it is.
+      </p>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <button type="button" disabled={busy} onClick={() => void draft()}>
+        {busy ? 'Writing handoff report…' : 'Continue in another harness'}
+      </button>
+    </div>
+  );
+}
 export function ProviderSwap({ session: s, close }: { session: SessionView; close: () => void }) {
   const storageKey = `relay-provider-swap-${s.id}`;
   const [attempt, setAttempt] = useState<Request | undefined>(() => {
@@ -260,6 +310,7 @@ export function ProviderSwap({ session: s, close }: { session: SessionView; clos
           </button>
         </>
       )}
+      {!catalog.isPending && <HandoffButton session={s} />}
     </form>
   );
 }

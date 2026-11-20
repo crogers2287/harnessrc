@@ -3590,6 +3590,16 @@ body,
   min-height: 20px;
   margin: 0;
 }
+.provider-swap-form .handoff {
+  display: grid;
+  gap: 12px;
+  margin-top: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border, rgba(127, 127, 127, 0.3));
+}
+.provider-swap-form .handoff p {
+  margin: 0;
+}
 
 :root[data-theme='amoled'] {
   --bg: #000;

@@ -17,6 +17,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { deliverSteer } from './steering.ts';
 import { Launcher, launchRequestSchema } from './launch.ts';
 import { HelperConversations } from './helper.ts';
+import { compactionReport, continuationPrompt } from './handoff.ts';
+import { resolveTranscript } from '../../../packages/adapters/src/transcripts.ts';
 import { HelperAttention, helperNoticeSchema } from './helper-attention.ts';
 import { sessionUsage } from './usage.ts';
 import Fastify, { type FastifyRequest, type FastifyReply } from 'fastify';
@@ -482,6 +484,40 @@ export async function createGateway(
     launchAdmin(req);
     return providerSwaps.restart(id, req.body, req.device.id);
   });
+  // Draft a continuation for any harness. Nothing launches here; the client
+  // edits the prompt and starts the new session through /api/launch.
+  app.post(
+    '/api/sessions/:id/handoff',
+    { config: { rateLimit: { max: 6, timeWindow: '1 minute' } } },
+    async (req) => {
+      const { id } = req.params as { id: string };
+      check(req, id);
+      launchAdmin(req);
+      const s = store.session(id);
+      const events = store.events(id, 0, 5000);
+      const summary = helper.summaryConnection();
+      const result = await compactionReport(
+        events,
+        summary?.connection,
+        summary?.headers ?? (() => ({})),
+      );
+      let transcriptPath: string | undefined;
+      const root = (config.transcripts as Record<string, string | undefined>)[s.harness];
+      if (root && ['claude', 'codex', 'omp'].includes(s.harness))
+        transcriptPath = await resolveTranscript(s, root).catch(() => undefined);
+      store.audit(req.device.id, 'session.handoff.drafted', id, { source: result.source });
+      return {
+        sessionId: id,
+        cwd: s.cwd,
+        name: `${s.sessionName || s.project}`.slice(0, 70),
+        harness: s.harness,
+        source: result.source,
+        model: result.model,
+        diagnostic: result.diagnostic,
+        prompt: continuationPrompt(s, result.report, transcriptPath),
+      };
+    },
+  );
   app.get('/api/sessions/:id/provider-swap/:requestId', async (req, reply) => {
     const { id, requestId } = z.object({ id: z.string(), requestId: z.uuid() }).parse(req.params);
     check(req, id);
