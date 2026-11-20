@@ -32,7 +32,8 @@ export function HandoffButton({ session: s }: { session: SessionView }) {
     try {
       const value = await api<{ cwd: string; name: string; prompt: string; diagnostic?: string }>(
         `/api/sessions/${s.id}/handoff`,
-        { method: 'POST', body: '{}' },
+        // The summary model can take minutes on a long session; the default 20 s client timeout is too short.
+        { method: 'POST', body: '{}', signal: AbortSignal.timeout(180_000) },
       );
       sessionStorage.setItem(
         'relay-launch-draft',
