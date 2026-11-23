@@ -91,3 +91,15 @@ test('continuation prompt names the origin and fits the launch limit', () => {
   assert.match(prompt, /Relay session s1/);
   assert.match(prompt, /rollout-n1\.jsonl/);
 });
+
+test('continuation prompt points at the handoff file instead of inlining the report', () => {
+  const prompt = continuationPrompt(
+    session,
+    'r'.repeat(50_000),
+    undefined,
+    '/d/handoffs/s1/handoff.md',
+  );
+  assert.match(prompt, /\/d\/handoffs\/s1\/handoff\.md/);
+  assert.doesNotMatch(prompt, /rrrr/);
+  assert.ok(prompt.length < 2000);
+});

@@ -99,16 +99,22 @@ export function deterministicReport(events: Event[]): string {
   ].join('\n\n');
 }
 
-export function continuationPrompt(s: Session, report: string, transcriptPath?: string): string {
+export function continuationPrompt(
+  s: Session,
+  report: string,
+  transcriptPath?: string,
+  reportPath?: string,
+): string {
   const header = `Continue an existing piece of work that started in another agent session. You are taking over in the same working directory: ${s.cwd}
 
 The previous session was ${s.harness}${s.model ? ` (${s.model})` : ''}, titled "${s.sessionName || s.project}" (Relay session ${s.id}, native conversation ${s.nativeSessionId}).${transcriptPath ? ` Its full native transcript is at ${transcriptPath}; read the relevant part when the report is not enough.` : ''} That session stays intact; do not try to resume or modify it.
 
 Before changing anything, check the report against the actual files and repository state, and note any difference. Then carry on from "Next steps". Keep the user's decisions and constraints. When you finish a step, say what changed and how you verified it. If an open question blocks you, ask it instead of guessing.
-
-Handoff report:
 `;
-  return header + clip(report.trim(), PROMPT_LIMIT - header.length - 100);
+  // A long report pasted into a terminal prompt gets cut off, so point at the file instead.
+  if (reportPath)
+    return `${header}\nThe handoff report is in ${reportPath}. Read the whole file before doing anything else.`;
+  return header + '\nHandoff report:\n' + clip(report.trim(), PROMPT_LIMIT - header.length - 100);
 }
 
 export async function compactionReport(

@@ -26,7 +26,14 @@ import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
 import websocket from '@fastify/websocket';
 import staticPlugin from '@fastify/static';
-import { existsSync, mkdirSync, createReadStream, readFileSync, statSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  createReadStream,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { z, ZodError } from 'zod';
 import { MAX_ATTACHMENT_BYTES } from '../../../packages/storage/src/attachments.ts';
@@ -505,6 +512,16 @@ export async function createGateway(
       const root = (config.transcripts as Record<string, string | undefined>)[s.harness];
       if (root && ['claude', 'codex', 'omp'].includes(s.harness))
         transcriptPath = await resolveTranscript(s, root).catch(() => undefined);
+      let reportPath: string | undefined;
+      try {
+        const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '');
+        const dir = path.join(config.dataDir, 'handoffs', `${id}-${stamp}`);
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        reportPath = path.join(dir, 'handoff.md');
+        writeFileSync(reportPath, result.report.trim() + '\n', { mode: 0o600 });
+      } catch {
+        reportPath = undefined;
+      }
       store.audit(req.device.id, 'session.handoff.drafted', id, { source: result.source });
       return {
         sessionId: id,
@@ -514,7 +531,8 @@ export async function createGateway(
         source: result.source,
         model: result.model,
         diagnostic: result.diagnostic,
-        prompt: continuationPrompt(s, result.report, transcriptPath),
+        reportPath,
+        prompt: continuationPrompt(s, result.report, transcriptPath, reportPath),
       };
     },
   );
