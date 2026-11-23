@@ -59,3 +59,4 @@ so density comes from layout. Later phases: phone bottom bar, tablet rail, launc
 - Added HandoffButton under the provider form (Model panel). It POSTs `/api/sessions/:id/handoff` with a 185 s timeout, saves a `launch.draft:<base>` prefill, and opens New session.
 - `RelayApi.api(..., timeoutSeconds)` gives per-call longer timeouts. LaunchScreen prefills cwd/name/prompt from the draft and clears it on submit.
 - Verified: `scripts/build-android.py --publish` BUILD SUCCESSFUL, sha256 553955b6…e7ab.
+- 2026-11-22 follow-up: user reported "The handoff got cutoff". The report now goes to `<dataDir>/handoffs/<session>-<stamp>/handoff.md` and the prefilled prompt only points at that file, with the inline report kept as a fallback if the write fails. Commit 296ae60, deployed, health 200, tests 236/236.
