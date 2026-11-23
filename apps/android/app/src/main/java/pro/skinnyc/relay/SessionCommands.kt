@@ -5,6 +5,7 @@ fun isSlashCommand(text: String): Boolean = Regex("^/[a-zA-Z][\\w:-]*(?: |$)").c
 fun commandScreen(action: String): String = when (action) {
     "details", "subagents", "questions" -> action
     "tasks" -> "tasks"
+    "new" -> "new"
     else -> ""
 }
 

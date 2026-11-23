@@ -39,3 +39,23 @@ conversation pane, no stacked dialogs, hide placeholder text, 48px tap targets k
 so density comes from layout. Later phases: phone bottom bar, tablet rail, launcher/settings density.
 
 **REQ-001 status: IN-PROGRESS** (phase 1 deployed pending user review).
+
+### REQ-002 — From-scratch web redesign (no pills, phone-first) — 2026-11-20
+**Request:** "I just don't like the rounded pill buttons… make this a cool redesign from scratch for the web app… use [Open Design] to make sure we get the design nailed down."
+**Status:** 🟡 AWAITING DIRECTION PICK
+- Mockup `relay-redesign.html` is in Open Design on desktop2025, in project "Relay redesign" (id `relay-redesign`). It shows phone inbox, phone conversation and a 3-pane desktop console in two directions: A Console (dark, tech-utility) and B Paper (light, modern-minimal).
+- Principles:
+  - No rounded pills. Square hairline 48px controls.
+  - Status is shown by a row edge stripe.
+  - Rows are grouped Needs you, then Running, then Idle.
+  - Mono metadata line on each row.
+  - Desktop inspector replaces the details and provider dialogs.
+- Next: implement the chosen direction in apps/web (keep features, e2e role names and 48px targets), then build, test, deploy and screenshot.
+
+### REQ-003 — Android parity: Continue in another harness — 2026-11-22
+**Request:** "Why aren't the new session and session swap and UI updates pushed to the mobile app?"
+**Status:** ✅ DONE (APK 0.1.42-dsh-preview sent in chat)
+- Android already had new-session launch and provider swap. Handoff was web-only.
+- Added HandoffButton under the provider form (Model panel). It POSTs `/api/sessions/:id/handoff` with a 185 s timeout, saves a `launch.draft:<base>` prefill, and opens New session.
+- `RelayApi.api(..., timeoutSeconds)` gives per-call longer timeouts. LaunchScreen prefills cwd/name/prompt from the draft and clears it on submit.
+- Verified: `scripts/build-android.py --publish` BUILD SUCCESSFUL, sha256 553955b6…e7ab.
