@@ -20,6 +20,7 @@ export const launchProfileSchema = z.object({
   // Opt in only after configuring the proxy and Relay MCP for this native CLI.
   helper: z.boolean().default(false),
   modelsEndpoint: z.string().url().optional(),
+  modelContextLimits: z.record(z.string(), z.number().int().positive().max(10_000_000)).optional(),
   defaultModel: z
     .string()
     .regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/@+-]*$/)
@@ -296,7 +297,12 @@ export class Launcher {
     return (await this.uncappedModels(p)).map((m) => ({
       ...m,
       ...(m.contextWindow
-        ? { contextWindow: Math.min(m.contextWindow, HARNESS_CONTEXT_LIMIT) }
+        ? {
+            contextWindow: Math.min(
+              m.contextWindow,
+              p.modelContextLimits?.[m.id] ?? HARNESS_CONTEXT_LIMIT,
+            ),
+          }
         : {}),
     }));
   }
