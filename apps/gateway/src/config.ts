@@ -9,7 +9,7 @@ import path from 'node:path';
 import { readFileSync } from 'node:fs';
 const home = homedir();
 export const configSchema = z.object({
-  workbenchTerminalHosts: z.array(z.string()).default([]),
+  workbenchTerminalHosts: z.array(z.string()).optional(),
   helperConnections: z.array(helperConnectionSchema).default([]),
   helperAttention: z
     .object({
