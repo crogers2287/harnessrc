@@ -1,3 +1,4 @@
+import { WorkbenchInspector, type WorkbenchTab } from './WorkbenchInspector.tsx';
 import { WorkspaceCleanup } from './WorkspaceCleanup.tsx';
 import { WorkbenchTerminal } from './WorkbenchTerminal.tsx';
 import { WorkspaceTabs, useWorkspaceTabs } from './WorkspaceTabs.tsx';
@@ -151,6 +152,9 @@ export function App() {
   const [route, setRoute] = useState(getRoute);
   const workspaceTabs = useWorkspaceTabs(route.session);
   const [terminalOpen, setTerminalOpen] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [inspectorTab, setInspectorTab] = useState<WorkbenchTab>('preview');
+  const [inspectorMode, setInspectorMode] = useState<'dock' | 'overlay'>('dock');
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (event.ctrlKey && event.code === 'Backquote' && !event.repeat) {
@@ -197,6 +201,7 @@ export function App() {
   const [drawerOpen, setDrawerOpen] = useState(() => !!history.state?.relayDrawer);
   const [helperOpen, setHelperOpen] = useState(false);
   const showHelper = () => {
+    setInspectorOpen(false);
     setDrawerOpen(false);
     if (!history.state?.relayHelper)
       history.pushState({ ...history.state, relayHelper: true }, '', location.href);
@@ -564,11 +569,15 @@ export function App() {
           </button>
         </nav>
       </SessionDrawer>
-      <main className="main-pane" inert={(drawerOpen && mobile) || helperOpen}>
-        {!helperOpen && !route.view && selected && !!auth.data.device.admin && (
-          <div className="workbench-toolbar"><button type="button" aria-pressed={terminalOpen} onClick={() => setTerminalOpen(open => !open)}>Terminal</button></div>
+      <main className="main-pane" inert={(drawerOpen && mobile) || (helperOpen && mobile)}>
+        {(!helperOpen || !mobile) && !route.view && selected && (
+          <div className="workbench-toolbar">
+            {!!auth.data.device.admin && <button type="button" aria-pressed={terminalOpen} onClick={() => setTerminalOpen(open => !open)}>Terminal</button>}
+            <button type="button" aria-pressed={inspectorOpen} onClick={() => setInspectorOpen(open => !open)}>Workbench</button>
+            {!!auth.data.device.admin && <button type="button" onClick={showHelper}>Assistant</button>}
+          </div>
         )}
-        {!helperOpen && !route.view && selected && (
+        {(!helperOpen || !mobile) && !route.view && selected && (
           <WorkspaceTabs ids={workspaceTabs.ids} sessions={sessions} activeId={selected.id}
             select={(id) => navigate({ session: id })}
             close={(id) => {
@@ -581,7 +590,7 @@ export function App() {
               }
             }} />
         )}
-        {helperOpen ? null : route.view === 'new' ? (
+        {helperOpen && mobile ? null : route.view === 'new' ? (
           <NewSession
             sessions={sessions}
             back={() => navigate(selected ? { session: selected.id } : {})}
@@ -629,6 +638,9 @@ export function App() {
           <WorkbenchTerminal session={selected} hide={() => setTerminalOpen(false)} />
         )}
       </main>
+      {inspectorOpen && selected && !route.view && !helperOpen && (
+        <WorkbenchSessionInspector key={selected.id} session={selected} tab={inspectorTab} setTab={setInspectorTab} mode={inspectorMode} setMode={setInspectorMode} close={() => setInspectorOpen(false)}/>
+      )}
       {!!auth.data.device.admin && (
         <HelperDrawer
           open={helperOpen}
@@ -643,6 +655,17 @@ export function App() {
       )}
     </div>
   );
+}
+function WorkbenchSessionInspector({session, tab, setTab, mode, setMode, close}: {session: SessionView; tab: WorkbenchTab; setTab:(tab:WorkbenchTab)=>void; mode:'dock'|'overlay'; setMode:(mode:'dock'|'overlay')=>void; close:()=>void}) {
+  const [child,setChild] = useState<string>();
+  const detail = useQuery<Detail>({queryKey:['detail',session.id],queryFn:()=>api('/api/sessions/'+session.id),enabled:tab==='plan'||tab==='queue'});
+  const state = detail.isPending ? <p role="status">Loading session details…</p> : detail.error ? <p role="alert">{detail.error.message}</p> : undefined;
+  return <MediaPreviewProvider><WorkbenchInspector session={session} tab={tab} setTab={setTab} mode={mode} setMode={setMode} close={close}
+    renderEvent={event=><EventCard event={event}/>}
+    plan={state ?? (detail.data?.plan ? <section className="page-content"><h3>Agent plan</h3><p>{detail.data.plan.text}</p><ol>{detail.data.plan.steps.map((step,i)=><li key={i}><strong>{step.status}</strong> — {step.text}</li>)}</ol></section>:<p>No structured plan reported.</p>)}
+    queue={state ?? <QueueView session={session} tasks={detail.data?.tasks??[]}/>}
+    agents={<>{child && <button className="secondary" onClick={()=>setChild(undefined)}>Back to agents</button>}<Subagents sessionId={session.id} childId={child} select={setChild} renderEvent={event=><EventCard event={event}/>}/></>}
+  /></MediaPreviewProvider>;
 }
 function Pair({ onPaired }: { onPaired: () => void }) {
   const [key, setKey] = useState('');
