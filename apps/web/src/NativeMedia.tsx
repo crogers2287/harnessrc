@@ -399,7 +399,7 @@ export function FileActions({ name, load, htmlUrl }: { name: string; load: () =>
   };
   return (
     <div className="file-actions">
-      {textFile(name) && (
+      {(textFile(name) || rasterMime(name) || /\.pdf$/i.test(name)) && (
         <button disabled={busy} onClick={() => void act(false)}>
           Preview file
         </button>
