@@ -1,7 +1,9 @@
 import { FileActions } from './NativeMedia.tsx';
+import { useGallery, type GalleryEntry } from './ImageGallery.tsx';
 import { mediaKind } from '@harnessrc/protocol';
 import { attachmentUrl } from '@harnessrc/client-sdk';
 import { useEffect, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import {
   Camera,
   ClipboardPaste,
@@ -353,28 +355,37 @@ export function SentAttachment({
   artifact?: boolean;
 }) {
   const [error, setError] = useState('');
-  const [preview, setPreview] = useState('');
-  const [zoom, setZoom] = useState(1);
-  const dialog = useRef<HTMLDialogElement>(null);
+  const open = useGallery();
   const isImage = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.mime ?? '');
+  // Same query key the gallery viewer uses, so opening never refetches the thumbnail.
+  const query = useQuery({
+    queryKey: ['attachment', sessionId, file.id],
+    queryFn: () => downloadAttachment(sessionId, file.id),
+    enabled: isImage,
+    staleTime: Infinity,
+    retry: false,
+  });
+  const [preview, setPreview] = useState('');
   useEffect(() => {
-    if (!isImage) return;
-    let disposed = false,
-      url = '';
-    void downloadAttachment(sessionId, file.id)
-      .then((blob) => {
-        if (disposed) return;
-        url = URL.createObjectURL(new Blob([blob], { type: file.mime }));
-        setPreview(url);
-      })
-      .catch(() => {
-        /* The download control still offers an explicit retry. */
-      });
-    return () => {
-      disposed = true;
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [sessionId, file.id, file.mime, isImage]);
+    if (!query.data) return;
+    const value = URL.createObjectURL(new Blob([query.data], { type: file.mime }));
+    setPreview(value);
+    return () => URL.revokeObjectURL(value);
+  }, [query.data]);
+  const galleryEntry: GalleryEntry | undefined = isImage
+    ? {
+        key: `attachment:${file.id}`,
+        kind: 'attachment',
+        sessionId,
+        attachmentId: file.id,
+        name: file.name,
+        title: file.name,
+        mime: file.mime ?? 'image/png',
+      }
+    : undefined;
+  const openGallery = () => {
+    if (galleryEntry) open(galleryEntry.key, galleryEntry);
+  };
   const download = async () => {
     setError('');
     try {
@@ -391,7 +402,12 @@ export function SentAttachment({
   };
   return (
     <div className="sent-file">
-      <FileActions name={file.name} load={() => downloadAttachment(sessionId, file.id)} htmlUrl={artifact && /\.html?$/i.test(file.name) ? artifactPreviewUrl(sessionId,file.id) : undefined} />
+      <FileActions
+        name={file.name}
+        load={() => downloadAttachment(sessionId, file.id)}
+        htmlUrl={artifact && /\.html?$/i.test(file.name) ? artifactPreviewUrl(sessionId,file.id) : undefined}
+        onPreviewImage={isImage ? openGallery : undefined}
+      />
       {mediaKind(file.name) === 'video' && (
         <video
           controls
@@ -409,10 +425,7 @@ export function SentAttachment({
           src={attachmentUrl(sessionId, file.id)}
         />
       )}
-      <button
-        type="button"
-        onClick={() => (preview ? dialog.current?.showModal() : void download())}
-      >
+      <button type="button" onClick={() => (isImage ? openGallery() : void download())}>
         {preview ? <img src={preview} alt="" /> : <Paperclip size={18} />}
         <span>{file.name}</span>
       </button>
@@ -425,43 +438,6 @@ export function SentAttachment({
         <p role="alert" className="error">
           {error}
         </p>
-      )}
-      {preview && (
-        <dialog ref={dialog} className="image-preview" aria-label={`Preview ${file.name}`}>
-          <header>
-            <strong>{file.name}</strong>
-            <button
-              type="button"
-              className="icon-button"
-              aria-label="Close image preview"
-              onClick={() => dialog.current?.close()}
-            >
-              <X size={22} />
-            </button>
-          </header>
-          <label>
-            Zoom
-            <input
-              aria-label="Image zoom"
-              type="range"
-              min="1"
-              max="5"
-              step="0.25"
-              value={zoom}
-              onChange={(e) => setZoom(Number(e.target.value))}
-            />
-          </label>
-          <div className="preview-viewport">
-            <img
-              src={preview}
-              alt={file.name}
-              style={{ maxWidth: 'none', width: `${zoom * 100}%` }}
-            />
-          </div>
-          <button type="button" className="primary" onClick={() => void download()}>
-            Download image
-          </button>
-        </dialog>
       )}
     </div>
   );

@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '@harnessrc/client-sdk';
 import { type SessionView, type Event } from '@harnessrc/protocol';
 import { WorkbenchFiles } from './WorkbenchFiles.tsx';
+import { GalleryProvider } from './ImageGallery.tsx';
 import { X, ExternalLink, RefreshCw, PanelRight } from 'lucide-react';
 
 export type WorkbenchTab = 'preview' | 'artifacts' | 'files' | 'plan' | 'queue' | 'agents' | 'assistant';
@@ -37,6 +38,7 @@ export function WorkbenchInspector({ session, tab, setTab, mode, setMode, close,
       {TABS.map(t=><button type="button" key={t} className={t===tab?'active':undefined} aria-current={t===tab?'page':undefined} onClick={()=>setTab(t)}>{t[0].toUpperCase()+t.slice(1)}</button>)}
     </nav>
     <div className="wb-dockbody">
+      <GalleryProvider events={items}>
       {tab==='preview'?<LivePreview sessionId={session.id}/>:tab==='artifacts'?<div className="wb-panelpad">
         {artifacts.isPending && <p role="status">Loading artifacts…</p>}
         {artifacts.error && <p role="alert">{artifacts.error.message}</p>}
@@ -44,6 +46,7 @@ export function WorkbenchInspector({ session, tab, setTab, mode, setMode, close,
         {items.map(event=><div className="workbench-artifact-entry" key={event.id}>{renderEvent(event)}</div>)}
         {artifacts.data?.hasMore && <button className="secondary" onClick={()=>{setPrevious(items);setBefore(artifacts.data!.events.at(-1)!.sequence);}}>Earlier artifacts</button>}
       </div>:tab==='files'?<div className="wb-panelpad"><WorkbenchFiles key={session.generation+':'+session.cwd} session={session}/></div>:<div className="wb-panelpad">{tab==='plan'?plan:tab==='queue'?queue:tab==='agents'?agents:assistant}</div>}
+      </GalleryProvider>
     </div>
     <footer className="wb-dockfooter"><span>{session.hostId} · {session.cwd?.split('/').filter(Boolean).at(-1) || session.project}</span><span className="wb-spacer"/><span>{mode==='dock'?'Docked':'Overlay'}</span></footer>
   </aside>;

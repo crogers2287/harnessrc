@@ -10,6 +10,7 @@ import {
   downloadResource,
   mediaResourceUrl,
 } from '@harnessrc/client-sdk';
+import { useGallery, type GalleryEntry } from './ImageGallery.tsx';
 
 type Preview = { blob: Blob; title: string; name: string; htmlUrl?: string };
 const rasterMime = (name: string) => ({png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp',avif:'image/avif'} as Record<string,string>)[name.split('.').pop()?.toLowerCase()??''];
@@ -34,7 +35,6 @@ const PreviewContext = createContext<(preview: Preview) => void>(() => {});
 export function MediaPreviewProvider({ children }: { children: ReactNode }) {
   const [selected, setSelected] = useState<Preview & { url: string }>();
   const dialog = useRef<HTMLDialogElement>(null);
-  const [zoom, setZoom] = useState(1);
   const [mode, setMode] = useState<'dock' | 'overlay'>('dock');
   const [width, setWidth] = useState('medium');
   const [desktop, setDesktop] = useState(() => matchMedia('(min-width: 1024px)').matches);
@@ -59,7 +59,6 @@ export function MediaPreviewProvider({ children }: { children: ReactNode }) {
     return()=>{stopped=true;if(url)URL.revokeObjectURL(url);};
   },[selected]);
   useEffect(() => {
-    setZoom(1);
     setText('');
     setShareError('');
     let cancelled = false;
@@ -121,29 +120,7 @@ export function MediaPreviewProvider({ children }: { children: ReactNode }) {
             window.open(detached,'_blank','noopener,noreferrer');setTimeout(()=>URL.revokeObjectURL(detached),60000);
           }}>Open in separate window</button>}
           {selected.htmlUrl && <button type="button" onClick={()=>setHtmlSource(value=>!value)}>{htmlSource?'Interactive preview':'View source'}</button>}
-          {selected.htmlUrl && !htmlSource ? <iframe className="workbench-document-frame" title={selected.title} src={selected.htmlUrl} sandbox="allow-scripts" referrerPolicy="no-referrer"/> : pdf ? <><iframe className="workbench-document-frame" title={selected.title} src={pdf} sandbox=""/><p className="muted">PDF display depends on browser support. Use the separate window or download if it does not render.</p></> : mediaKind(selected.name) === 'image' ? (
-            <>
-              <label>
-                Zoom{' '}
-                <input
-                  aria-label="Image zoom"
-                  type="range"
-                  min="1"
-                  max="5"
-                  step="0.25"
-                  value={zoom}
-                  onChange={(e) => setZoom(Number(e.target.value))}
-                />
-              </label>
-              <div className="preview-viewport">
-                <img
-                  style={{ maxWidth: 'none', width: `${zoom * 100}%` }}
-                  src={selected.url}
-                  alt={selected.title}
-                />
-              </div>
-            </>
-          ) : textFile(selected.name) ? (
+          {selected.htmlUrl && !htmlSource ? <iframe className="workbench-document-frame" title={selected.title} src={selected.htmlUrl} sandbox="allow-scripts" referrerPolicy="no-referrer"/> : pdf ? <><iframe className="workbench-document-frame" title={selected.title} src={pdf} sandbox=""/><p className="muted">PDF display depends on browser support. Use the separate window or download if it does not render.</p></> : textFile(selected.name) ? (
             <>
               <pre className="file-text-preview">{text}</pre>
               {selected.blob.size > 262144 && (
@@ -187,6 +164,7 @@ export function NativeMedia({ event, index }: { event: Event; index: number }) {
   const [url, setUrl] = useState('');
   const [actionError, setActionError] = useState('');
   const showPreview = useContext(PreviewContext);
+  const open = useGallery();
   const kind = mediaKind(file?.path ?? '');
   const image = kind === 'image';
   const query = useQuery({
@@ -205,6 +183,15 @@ export function NativeMedia({ event, index }: { event: Event; index: number }) {
   if (!file) return null;
   const name = file.path.split('/').pop() || 'Generated file';
   const title = file.description || name;
+  const galleryEntry: GalleryEntry = {
+    key: `native:${event.id}:${index}`,
+    kind: 'native',
+    sessionId: event.sessionId,
+    eventId: event.id,
+    index,
+    name,
+    title,
+  };
   const preview = async () => {
     const result = query.data ?? (await query.refetch()).data;
     if (result) showPreview({ blob: result, title, name });
@@ -237,7 +224,7 @@ export function NativeMedia({ event, index }: { event: Event; index: number }) {
             type="button"
             className="native-media-preview"
             aria-label={`View ${title}`}
-            onClick={() => query.data && showPreview({ blob: query.data, title, name })}
+            onClick={() => open(galleryEntry.key, galleryEntry)}
           >
             <Image src={url} alt={title} scale="fit" aspectRatio="4:3" />
           </button>
@@ -268,7 +255,11 @@ export function NativeMedia({ event, index }: { event: Event; index: number }) {
         <span>{name}</span>
       </div>
       {(textFile(name) || rasterMime(name) || /\.pdf$/i.test(name)) && (
-        <Button variant="secondary" onClick={() => void preview()} disabled={query.isFetching}>
+        <Button
+          variant="secondary"
+          onClick={() => (image ? open(galleryEntry.key, galleryEntry) : void preview())}
+          disabled={!image && query.isFetching}
+        >
           Preview file
         </Button>
       )}
@@ -317,7 +308,7 @@ function ToolMediaTile({ event }: { event: Event }) {
   const file = nativeFiles(event)[0];
   const name = file.path.split('/').pop() || 'file';
   const image = mediaKind(file.path) === 'image';
-  const showPreview = useContext(PreviewContext);
+  const open = useGallery();
   const [url, setUrl] = useState('');
   const query = useQuery({
     queryKey: ['native-media', event.sessionId, event.id, 0],
@@ -350,7 +341,17 @@ function ToolMediaTile({ event }: { event: Event }) {
       aria-label={`View ${name}`}
       title={file.path}
       disabled={!query.data}
-      onClick={() => query.data && showPreview({ blob: query.data, title: name, name })}
+      onClick={() =>
+        open(`native:${event.id}:0`, {
+          key: `native:${event.id}:0`,
+          kind: 'native',
+          sessionId: event.sessionId,
+          eventId: event.id,
+          index: 0,
+          name,
+          title: name,
+        })
+      }
     >
       {url ? (
         <img src={url} alt={name} />
@@ -438,12 +439,27 @@ export function GatewayFileLink({ path, children }: { path: string; children: Re
   );
 }
 
-export function FileActions({ name, load, htmlUrl }: { name: string; load: () => Promise<Blob>; htmlUrl?: string }) {
+export function FileActions({
+  name,
+  load,
+  htmlUrl,
+  onPreviewImage,
+}: {
+  name: string;
+  load: () => Promise<Blob>;
+  htmlUrl?: string;
+  /** Images open in the gallery instead of the document preview. */
+  onPreviewImage?: () => void;
+}) {
   const show = useContext(PreviewContext);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const act = async (share: boolean) => {
     if (busy) return;
+    if (!share && onPreviewImage) {
+      onPreviewImage();
+      return;
+    }
     setBusy(true);
     setError('');
     try {

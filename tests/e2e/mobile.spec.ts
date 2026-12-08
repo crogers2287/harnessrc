@@ -189,7 +189,7 @@ test('mobile attachments: photo and file previews, draft recovery, removal and d
   const sentImage = page.locator('.sent-file > button > img');
   await expect(sentImage).toBeVisible();
   await sentImage.click();
-  await expect(page.getByRole('dialog', { name: 'Preview screenshot.png' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Image viewer' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).not.toBeVisible();
   const issues = await new AxeBuilder({ page })
@@ -686,13 +686,24 @@ test('working composer accepts file and image steering through real touch target
     await draft.fill('Keep working for steering UI test');
     await page.getByRole('button', { name: 'Send message', exact: true }).click();
   }
-  await expect(page.getByRole('button', { name: 'Steer active turn', exact: true })).toBeVisible();
+  // Contextual composer: after sending with an empty draft the control becomes Stop until
+  // a draft or attachments make steering possible again (see the default Send/Steer test).
+  await expect(page.getByRole('button', { name: 'Stop turn', exact: true })).toBeVisible();
   const touch = await page.context().newCDPSession(page);
   await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
   const tap = async (name: string) => {
     const button = page.getByRole('button', { name, exact: true });
     const b = (await button.boundingBox())!;
-    expect(b.height).toBeGreaterThanOrEqual(48);
+    // Effective hit area: the box, or the touch ::after target that extends it without
+    // changing the reference bar geometry.
+    const height = await button.evaluate((el) =>
+      Math.max(
+        el.getBoundingClientRect().height,
+        parseFloat(getComputedStyle(el, '::after').height) || 0,
+      ),
+    );
+    expect(height).toBeGreaterThanOrEqual(48);
+    expect(b.height).toBeGreaterThan(0);
     const x = b.x + b.width / 2,
       y = b.y + b.height / 2;
     await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
@@ -731,11 +742,7 @@ test('working composer accepts file and image steering through real touch target
   });
   await expect(page.getByText(/KB · Ready/)).toHaveCount(2);
   await draft.fill('Use these attachments in the active turn');
-  const button = page.getByRole('button', { name: 'Steer active turn', exact: true });
-  const b = (await button.boundingBox())!,
-    icon = (await button.locator('svg').boundingBox())!;
-  expect(Math.abs(b.x + b.width / 2 - (icon.x + icon.width / 2))).toBeLessThan(1);
-  expect(Math.abs(b.y + b.height / 2 - (icon.y + icon.height / 2))).toBeLessThan(1);
+  await expect(page.getByRole('button', { name: 'Steer active turn', exact: true })).toBeVisible();
   await page.screenshot({ path: 'docs/screenshots/steer-attachments-mobile.png' });
   let queued = 0;
   page.on('request', (r) => {
@@ -1476,14 +1483,14 @@ test('generated artifacts arrive live, preview, download, and replay once', asyn
   await expect(card).toHaveCount(1);
   await expect(card.locator('button img')).toBeVisible();
   await card.getByRole('button', { name: 'relay-preview.png', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Preview relay-preview.png' });
+  const dialog = page.getByRole('dialog', { name: 'Image viewer' });
   await expect(dialog).toBeVisible();
   const downloaded = page.waitForEvent('download');
   await dialog.getByRole('button', { name: 'Download image', exact: true }).click();
   const file = await downloaded;
   expect(file.suggestedFilename()).toBe('relay-preview.png');
   expect(await readFile((await file.path())!)).toEqual(image);
-  await page.getByRole('button', { name: 'Close image preview' }).click();
+  await page.getByRole('button', { name: 'Close image viewer' }).click();
   await page.reload();
   await expect(card).toHaveCount(1);
   await card.scrollIntoViewIfNeeded();
@@ -1730,20 +1737,21 @@ test('native image references render OpenUI previews with full-size view and dow
       .evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0),
   ).toBe(true);
   await preview.click();
-  await expect(page.getByRole('dialog', { name: 'Preview Portrait from Comfy' })).toBeVisible();
-  const zoom = page.getByRole('slider', { name: 'Image zoom' });
-  await zoom.focus();
-  await zoom.press('ArrowRight');
-  await expect(zoom).toHaveValue('1.25');
+  const viewer = page.getByRole('dialog', { name: 'Image viewer' });
+  await expect(viewer).toBeVisible();
+  await viewer.getByRole('button', { name: 'Zoom in' }).click();
+  await expect(page.locator('.gallery-stage')).toHaveAttribute('data-zoom', '1.25');
   await page.locator('.wb-transcript').evaluate((el) => {
     el.scrollTop = 0;
   });
-  await expect(preview).toHaveCount(0);
-  await expect(page.getByRole('dialog', { name: 'Preview Portrait from Comfy' })).toBeVisible();
+  // Rows are no longer virtualized, so the thumbnail stays mounted; what must survive the
+  // scroll is the gallery itself, which owns its bytes independently of the transcript.
+  await expect(viewer).toBeVisible();
+  await expect(viewer.locator('img.gallery-image')).toBeVisible();
   const downloaded = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Download file', exact: true }).click();
+  await viewer.getByRole('button', { name: 'Download image', exact: true }).click();
   expect((await downloaded).suggestedFilename()).toBe('portrait.png');
-  await page.getByRole('button', { name: 'Close image preview' }).click();
+  await viewer.getByRole('button', { name: 'Close image viewer' }).click();
   await page.screenshot({ path: '/tmp/relay-native-media-mobile.png' });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

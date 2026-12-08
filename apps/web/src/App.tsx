@@ -23,6 +23,7 @@ import { activeToolCalls, toolCommand, responseParts } from '@harnessrc/protocol
 import { SessionPermissions } from './SessionPermissions.tsx';
 import { watchMobileBack } from './navigation.ts';
 import { NativeMediaGallery, MediaPreviewProvider, ToolMediaStrip } from './NativeMedia.tsx';
+import { GalleryProvider } from './ImageGallery.tsx';
 import { notifyEvent } from './notifications.ts';
 import { DshQuestions } from './DshQuestions.tsx';
 import { SessionRow, sessionLabel } from './SessionActions.tsx';
@@ -1317,26 +1318,28 @@ function Conversation({
   if (route.view === 'subagents')
     return (
       <MediaPreviewProvider>
-        <header className="wb-chathead conversation-header">
-          <button className="parent-breadcrumb" onClick={() => navigate({ session: session.id })}>
-            <ArrowLeft size={17} aria-hidden="true" />
-            <span>{sessionLabel(session)}</span>
-          </button>
-          <IconButton
-            label="Session details"
-            onClick={() => navigate({ session: session.id, view: 'details' })}
-          >
-            <MoreHorizontal size={23} />
-          </IconButton>
-        </header>
-        {conversationNavigation}
-        <Subagents
-          sessionId={session.id}
-          childId={route.agent}
-          activity={route.tab === 'activity'}
-          select={(agent) => navigate({ session: session.id, view: 'subagents', agent })}
-          renderEvent={(event) => <EventCard event={event} />}
-        />
+        <GalleryProvider events={[]}>
+          <header className="wb-chathead conversation-header">
+            <button className="parent-breadcrumb" onClick={() => navigate({ session: session.id })}>
+              <ArrowLeft size={17} aria-hidden="true" />
+              <span>{sessionLabel(session)}</span>
+            </button>
+            <IconButton
+              label="Session details"
+              onClick={() => navigate({ session: session.id, view: 'details' })}
+            >
+              <MoreHorizontal size={23} />
+            </IconButton>
+          </header>
+          {conversationNavigation}
+          <Subagents
+            sessionId={session.id}
+            childId={route.agent}
+            activity={route.tab === 'activity'}
+            select={(agent) => navigate({ session: session.id, view: 'subagents', agent })}
+            renderEvent={(event) => <EventCard event={event} />}
+          />
+        </GalleryProvider>
       </MediaPreviewProvider>
     );
   if (route.view === 'queue')
@@ -1427,6 +1430,7 @@ function Conversation({
     );
   return (
     <MediaPreviewProvider>
+      <GalleryProvider events={merged}>
       <header className="wb-chathead">
         <button
           className="wb-titlebutton"
@@ -1931,6 +1935,7 @@ function Conversation({
         </div>
         </div>
       </div>
+      </GalleryProvider>
     </MediaPreviewProvider>
   );
 }

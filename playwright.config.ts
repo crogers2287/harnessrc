@@ -2,6 +2,9 @@ import { defineConfig } from '@playwright/test';
 const testOrigin = `http://localhost:${process.env.RC_E2E_PORT || '4080'}`;
 export default defineConfig({
   testDir: 'tests/e2e',
+  // Keep Playwright's wiped artifact directory separate from scripts/validate-phase.sh,
+  // which stores its step logs in test-results/validate-<phase>.
+  outputDir: 'test-results/playwright',
   timeout: 30000,
   fullyParallel: false,
   workers: 1,
