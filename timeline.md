@@ -60,3 +60,10 @@ so density comes from layout. Later phases: phone bottom bar, tablet rail, launc
 - `RelayApi.api(..., timeoutSeconds)` gives per-call longer timeouts. LaunchScreen prefills cwd/name/prompt from the draft and clears it on submit.
 - Verified: `scripts/build-android.py --publish` BUILD SUCCESSFUL, sha256 553955b6…e7ab.
 - 2026-11-22 follow-up: user reported "The handoff got cutoff". The report now goes to `<dataDir>/handoffs/<session>-<stamp>/handoff.md` and the prefilled prompt only points at that file, with the inline report kept as a fallback if the write fails. Commit 296ae60, deployed, health 200, tests 236/236.
+
+### REQ-004 — Codex mid-turn messages hidden in Activity — 2026-12-07
+**Request:** "I never get these messages in the chat. I have to dig through the activity log to find them."
+**Status:** ✅ DONE
+- Cause: Codex sends progress updates with the `send_message_to_user(_async)` tool. The transcript normalizer filed them as `tool.invocation`.
+- Fix: `normalizeCodex` maps those calls to `assistant.message`; bad or empty arguments fall back to a tool row. Only new events are affected; already-stored updates stay in Activity.
+- Verified: tests 237/237, commit 711468a deployed, health 200.
