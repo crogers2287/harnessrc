@@ -4393,3 +4393,15 @@ body,
 
 .relay-workbench .workbench-terminal-resize { position:absolute; inset:-5px 0 auto; height:10px; cursor:row-resize; z-index:2; touch-action:none; }
 .relay-workbench .workbench-terminal-resize:hover,.relay-workbench .workbench-terminal-resize:focus-visible { background:#7195c8; opacity:.6; }
+
+.relay-workbench .workbench-document-frame { width:100%; border:1px solid var(--border); min-height:300px; flex:1 1 420px; background:white; }
+.relay-workbench .workbench-files { display:grid; gap:8px; }
+.relay-workbench .workbench-files > code { font-size:12px; color:var(--muted); overflow-wrap:anywhere; }
+.relay-workbench .workbench-files-path { display:flex; align-items:center; gap:8px; min-width:0; border-block:1px solid var(--border); }
+.relay-workbench .workbench-files-path strong { flex:1; min-width:0; overflow-wrap:anywhere; }
+.relay-workbench .workbench-file-row { display:flex; align-items:center; gap:8px; justify-content:space-between; min-width:0; border-bottom:1px solid var(--border); padding-block:4px; }
+.relay-workbench .workbench-file-row > span,.relay-workbench .workbench-file-row > button { display:flex; align-items:center; gap:6px; min-width:0; overflow-wrap:anywhere; }
+.relay-workbench .workbench-file-row svg { flex-shrink:0; }
+.relay-workbench .workbench-file-row > div { display:flex; gap:4px; flex-wrap:wrap; justify-content:flex-end; }
+.relay-workbench .workbench-file-row button { border:0; background:transparent; color:var(--text); text-align:left; }
+@media(min-width:768px){.relay-workbench .workbench-file-row button,.relay-workbench .workbench-files-path button { min-height:30px; }}
