@@ -92,7 +92,6 @@ export function registerWorkbenchTerminals(app: FastifyInstance, store: Store, r
   app.get('/api/sessions/:id/workbench-terminal/stream', { websocket: true }, (socket, req) => {
     let child: ChildProcessWithoutNullStreams | undefined;
     let key: string | undefined;
-    let release: (() => void) | undefined;
     let timer: ReturnType<typeof setInterval> | undefined;
     let startup: ReturnType<typeof setTimeout> | undefined;
     let closed = false;
@@ -114,7 +113,7 @@ export function registerWorkbenchTerminals(app: FastifyInstance, store: Store, r
       stop();
       if (socket.readyState === 1) socket.close(code, reason);
     };
-    release = () => close(1001, 'Gateway closing');
+    const release = () => close(1001, 'Gateway closing');
     socket.on('close', stop);
     socket.on('error', stop);
     const refreshAuth = () => {
@@ -144,7 +143,7 @@ export function registerWorkbenchTerminals(app: FastifyInstance, store: Store, r
         if (closed) return;
         key = target.key;
         if (leases.has(key)) throw fail('Terminal already has a controller');
-        leases.set(key, release!);
+        leases.set(key, release);
         child = spawn('herdr', ['terminal', 'session', 'control', pane.terminal_id, '--cols', String(query.cols), '--rows', String(query.rows)], {
           shell: false, env: { ...process.env, HERDR_SOCKET_PATH: target.client.path }, stdio: 'pipe',
         });
