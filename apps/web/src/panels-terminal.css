@@ -1,0 +1,93 @@
+/* WorkbenchTerminal placement/state styles. Overrides target workbench.css
+   rules with higher specificity so import order does not matter. */
+
+/* Minimized keeps xterm mounted (no shell reconnect); only the header shows. */
+.wb .wb-workspace > .wb-terminal[data-state='minimized'] {
+  height: 33px;
+  overflow: hidden;
+}
+.wb .wb-workspace > .wb-terminal[data-state='minimized']
+  :is(.workbench-terminal-status, .workbench-terminal-screen, p) {
+  display: none;
+}
+.wb .wb-workspace > .wb-terminal[data-state='maximized'] {
+  height: 100%;
+}
+
+/* Separator: at least a 12px hit area; touch-action lets touch drags reach pointermove. */
+.wb .wb-workspace > .wb-terminal > .workbench-terminal-resize {
+  top: -6px;
+  height: 12px;
+  touch-action: none;
+}
+
+@media (min-width: 850px) {
+  /* Right placement becomes a real grid column instead of the bottom overlay. */
+  .wb .wb-workspace:has(> .wb-terminal[data-placement='right']) {
+    grid-template-columns: 42px var(--side) minmax(0, 1fr) var(--wb-term-width, 360px);
+  }
+  .wb.docked .wb-workspace:has(> .wb-terminal[data-placement='right']) {
+    grid-template-columns: 42px var(--side) minmax(0, 1fr) var(--wb-term-width, 360px) auto;
+  }
+  .wb.docked .wb-workspace:has(> .wb-terminal[data-placement='right']) .wb-dock {
+    grid-column: -2 / -1;
+  }
+  .wb .wb-workspace > .wb-terminal[data-placement='right'] {
+    position: relative;
+    inset: auto;
+    grid-row: 1;
+    grid-column: 4;
+    height: auto;
+    border-top: 0;
+    border-left: 1px solid var(--wb-term-line);
+    box-shadow: -10px 0 25px #0005;
+  }
+  .wb .wb-workspace > .wb-terminal[data-placement='right'] .workbench-terminal-resize {
+    top: 0;
+    bottom: 0;
+    left: 0;
+    right: auto;
+    width: 14px;
+    height: auto;
+    cursor: ew-resize;
+  }
+  .wb .wb-termhead strong {
+    cursor: grab;
+  }
+}
+
+/* Phones: 44px minimum hit area on the header buttons. */
+@media (max-width: 849px) {
+  .wb .wb-termhead button {
+    position: relative;
+  }
+  .wb .wb-termhead button::after {
+    content: '';
+    position: absolute;
+    inset: -8px;
+  }
+}
+
+/* Drop zones shown while dragging the terminal title (desktop only). */
+.wb-dropzone {
+  position: absolute;
+  z-index: 30;
+  pointer-events: none;
+  border: 2px dashed var(--wb-accent, #3672d4);
+  background: #3672d41a;
+}
+.wb-dropzone[data-zone='right'] {
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 30%;
+}
+.wb-dropzone[data-zone='bottom'] {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 30%;
+}
+.wb-dropzone[data-active='true'] {
+  background: #3672d440;
+}

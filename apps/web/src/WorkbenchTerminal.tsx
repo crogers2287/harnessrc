@@ -1,4 +1,6 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
@@ -6,7 +8,11 @@ import { api, websocketUrl } from '@harnessrc/client-sdk';
 import type { SessionView } from '@harnessrc/protocol';
 import { terminalContext, terminalContextKey } from '../../../packages/protocol/src/terminal-context.ts';
 import { sessionLabel } from './SessionActions.tsx';
-import { X } from 'lucide-react';
+import { Maximize2, Minimize2, Minus, PanelBottom, PanelRight, X } from 'lucide-react';
+import { loadLayout, updateLayout, type TerminalPlacement, type TerminalState } from './workbench-layout.ts';
+import './panels-terminal.css';
+
+const DESKTOP_QUERY = '(min-width: 850px)';
 
 const pending = new Map<string, Promise<{ key: string }>>();
 function provision(sessionId: string, key: string) {
@@ -20,28 +26,151 @@ function provision(sessionId: string, key: string) {
   return promise;
 }
 export function WorkbenchTerminal({ session, hide }: { session: SessionView; hide: () => void }) {
-  const [height, setHeight] = useState(260);
+  const initial = loadLayout().terminal;
+  const [height, setHeight] = useState(initial.height);
+  const [width, setWidth] = useState(initial.width);
+  const [placement, setPlacement] = useState<TerminalPlacement>(initial.placement);
+  const [state, setState] = useState<TerminalState>(initial.state);
+  const [desktop, setDesktop] = useState(() => matchMedia(DESKTOP_QUERY).matches);
+  // Non-null while the title is being dragged; zone is the drop zone under the pointer.
+  const [drag, setDrag] = useState<{ zone: TerminalPlacement | null } | null>(null);
+  const dragStart = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const context = terminalContext(session);
   const key = context && terminalContextKey(context);
   const section = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const query = matchMedia(DESKTOP_QUERY);
+    const onChange = () => setDesktop(query.matches);
+    query.addEventListener('change', onChange);
+    return () => query.removeEventListener('change', onChange);
+  }, []);
+
+  // Phones never get the right placement or drag-to-rearrange.
+  const right = desktop && placement === 'right';
+  const placed: TerminalPlacement = right ? 'right' : 'bottom';
+
+  const commit = (patch: { height?: number; width?: number; placement?: TerminalPlacement; state?: TerminalState }) => {
+    updateLayout({ terminal: { ...loadLayout().terminal, ...patch } });
+    if (patch.height !== undefined) setHeight(patch.height);
+    if (patch.width !== undefined) setWidth(patch.width);
+    if (patch.placement !== undefined) setPlacement(patch.placement);
+    if (patch.state !== undefined) setState(patch.state);
+  };
+
   // Reserve the overlay's height in the main pane so the composer and conversation stay reachable above it.
+  // In the right column nothing may reserve bottom space, so publish 0 there.
   useLayoutEffect(() => {
     const node = section.current, pane = node?.parentElement;
     if (!node || !pane) return;
-    const sync = () => pane.style.setProperty('--workbench-terminal-height', `${Math.round(node.getBoundingClientRect().height)}px`);
+    const sync = () => pane.style.setProperty('--workbench-terminal-height', right ? '0px' : `${Math.round(node.getBoundingClientRect().height)}px`);
     sync();
     const observer = new ResizeObserver(sync);
     observer.observe(node);
-    return () => { observer.disconnect(); pane.style.removeProperty('--workbench-terminal-height'); };
-  }, []);
-  return <section ref={section} className="workbench-terminal wb-terminal" aria-label="Project terminal" style={{height:`min(${height}px,80%)`}}>
-    <div className="workbench-terminal-resize" role="separator" tabIndex={0} aria-label="Resize terminal" aria-orientation="horizontal" aria-valuemin={160} aria-valuemax={800} aria-valuenow={height}
-      onKeyDown={e=>{if(e.key==='ArrowUp'||e.key==='ArrowDown'){e.preventDefault();setHeight(h=>Math.max(160,Math.min(800,h+(e.key==='ArrowUp'?20:-20))));}}}
-      onPointerDown={e=>e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId)){const bottom=e.currentTarget.parentElement?.getBoundingClientRect().bottom??window.innerHeight;setHeight(Math.max(160,Math.min(800,bottom-e.clientY)));}}} onPointerUp={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);}}/>
-    <header className="wb-termhead"><strong>Terminal · {sessionLabel(session)}</strong><code title={session.cwd}>{session.hostId} · {session.cwd || 'CWD unavailable'}</code><span className="wb-spacer"/>
-      <button type="button" className="wb-icon" aria-label="Hide terminal" onClick={hide}><X size={15}/></button></header>
-    {key ? <TerminalConnection key={key} sessionId={session.id} contextKey={key}/> : <p>Native working directory unavailable. No shell was opened.</p>}
-  </section>;
+    return () => { observer.disconnect(); pane.style.removeProperty('--workbench-terminal-height'); pane.style.removeProperty('--wb-term-width'); };
+  }, [right]);
+  useLayoutEffect(() => {
+    const pane = section.current?.parentElement;
+    if (!pane) return;
+    if (right) pane.style.setProperty('--wb-term-width', `${width}px`);
+    else pane.style.removeProperty('--wb-term-width');
+  }, [right, width]);
+
+  const zoneAt = (x: number, y: number): TerminalPlacement | null => {
+    const rect = section.current?.parentElement?.getBoundingClientRect();
+    if (!rect || x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return null;
+    if (x >= rect.left + rect.width * 0.7) return 'right'; // Right wins when both zones match.
+    if (y >= rect.top + rect.height * 0.7) return 'bottom';
+    return null;
+  };
+  const cancelDrag = () => { dragStart.current = null; setDrag(null); };
+  const dragging = drag !== null;
+  useEffect(() => {
+    if (!dragging) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      dragStart.current = null;
+      setDrag(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [dragging]);
+
+  const startDrag = (event: ReactPointerEvent<HTMLElement>) => {
+    if (!desktop) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dragStart.current = { x: event.clientX, y: event.clientY, moved: false };
+  };
+  const moveDrag = (event: ReactPointerEvent<HTMLElement>) => {
+    const start = dragStart.current;
+    if (!start || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+    if (!start.moved) {
+      if (Math.hypot(event.clientX - start.x, event.clientY - start.y) < 12) return;
+      start.moved = true;
+    }
+    setDrag({ zone: zoneAt(event.clientX, event.clientY) });
+  };
+  const endDrag = (event: ReactPointerEvent<HTMLElement>) => {
+    const start = dragStart.current;
+    dragStart.current = null;
+    if (!start?.moved) return;
+    const zone = zoneAt(event.clientX, event.clientY);
+    setDrag(null);
+    if (zone && zone !== placement) commit({ placement: zone });
+  };
+
+  const resizeKey = (event: ReactKeyboardEvent<HTMLElement>) => {
+    if (right) {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      commit({ width: Math.min(900, Math.max(280, width + (event.key === 'ArrowLeft' ? 20 : -20))) });
+    } else {
+      if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+      event.preventDefault();
+      commit({ height: Math.min(800, Math.max(160, height + (event.key === 'ArrowUp' ? 20 : -20))) });
+    }
+  };
+  const resizePointer = (event: ReactPointerEvent<HTMLElement>) => {
+    if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+    if (right) {
+      const edge = section.current?.getBoundingClientRect().right ?? window.innerWidth;
+      commit({ width: Math.min(900, Math.max(280, edge - event.clientX)) });
+    } else {
+      const bottom = event.currentTarget.parentElement?.getBoundingClientRect().bottom ?? window.innerHeight;
+      commit({ height: Math.min(800, Math.max(160, bottom - event.clientY)) });
+    }
+  };
+
+  const pane = drag && section.current ? section.current.parentElement : null;
+  return <>
+    <section ref={section} className="workbench-terminal wb-terminal" aria-label="Project terminal"
+      data-placement={placed} data-state={state}
+      style={placed === 'bottom' && state === 'normal' ? { height: `min(${height}px,80%)` } : undefined}>
+      <div className="workbench-terminal-resize" role="separator" tabIndex={0} aria-label="Resize terminal"
+        aria-orientation={right ? 'vertical' : 'horizontal'}
+        aria-valuemin={right ? 280 : 160} aria-valuemax={right ? 900 : 800} aria-valuenow={right ? width : height}
+        onKeyDown={resizeKey}
+        onPointerDown={e => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={resizePointer}
+        onPointerUp={e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); }} />
+      <header className="wb-termhead">
+        <strong onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={cancelDrag}>Terminal · {sessionLabel(session)}</strong>
+        <code title={session.cwd}>{session.hostId} · {session.cwd || 'CWD unavailable'}</code><span className="wb-spacer" />
+        <button type="button" className="wb-icon" aria-label={state === 'minimized' ? 'Restore terminal' : 'Minimize terminal'}
+          onClick={() => commit({ state: state === 'minimized' ? 'normal' : 'minimized' })}><Minus size={15} /></button>
+        <button type="button" className="wb-icon" aria-label={state === 'maximized' ? 'Restore terminal size' : 'Maximize terminal'}
+          onClick={() => commit({ state: state === 'maximized' ? 'normal' : 'maximized' })}>{state === 'maximized' ? <Minimize2 size={15} /> : <Maximize2 size={15} />}</button>
+        {desktop && <button type="button" className="wb-icon" aria-label={placement === 'right' ? 'Move terminal to the bottom' : 'Move terminal to the right'}
+          onClick={() => commit({ placement: placement === 'right' ? 'bottom' : 'right' })}>{placement === 'right' ? <PanelBottom size={15} /> : <PanelRight size={15} />}</button>}
+        <button type="button" className="wb-icon" aria-label="Hide terminal" onClick={hide}><X size={15} /></button>
+      </header>
+      {key ? <TerminalConnection key={key} sessionId={session.id} contextKey={key} /> : <p>Native working directory unavailable. No shell was opened.</p>}
+    </section>
+    {pane && createPortal(<>
+      <div className="wb-dropzone" data-zone="right" data-active={drag?.zone === 'right' ? 'true' : 'false'} />
+      <div className="wb-dropzone" data-zone="bottom" data-active={drag?.zone === 'bottom' ? 'true' : 'false'} />
+    </>, pane)}
+  </>;
 }
 function TerminalConnection({ sessionId, contextKey }: { sessionId: string; contextKey: string }) {
   const el = useRef<HTMLDivElement>(null);
