@@ -1275,6 +1275,9 @@ test('holding a session opens its action sheet; rename and pin persist and scrol
   ).toBeVisible();
   await page.getByRole('button', { name: 'Actions for Pinned mobile project' }).click();
   await page.getByRole('button', { name: 'Pin to top' }).click();
+  // Closing the sheet pops its history entry; let that settle before reloading.
+  await expect(page.locator('dialog.session-action-sheet')).toHaveCount(0);
+  await page.waitForLoadState('load');
   await page.reload();
   await openSessions(page);
   await page.getByRole('button', { name: 'Actions for Pinned mobile project' }).click();

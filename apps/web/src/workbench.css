@@ -1649,7 +1649,6 @@ body {
   .wb .wb-sidebar {
     visibility: hidden;
     transform: translateX(calc(-100% - 42px));
-    transition: transform 0.18s ease;
     z-index: 30;
     width: min(88vw, 320px);
   }
