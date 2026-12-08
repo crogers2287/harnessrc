@@ -533,7 +533,7 @@ export async function createGateway(
     if(!store.db.prepare('SELECT 1 FROM artifacts WHERE session_id=? AND attachment_id=?').get(id,file))
       return reply.code(404).send({error:'Published artifact not found'});
     const {row,bytes}=runtime.attachments.read(store.session(id),file,true);
-    if(!/\\.html?$/i.test(String(row.name))||bytes.length>5*1024*1024)
+    if(!/\.html?$/i.test(String(row.name))||bytes.length>5*1024*1024)
       return reply.code(415).send({error:'Preview supports published HTML under 5 MiB'});
     const policy = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors " + [...relayOrigins].join(' ');
     return reply.header('Content-Security-Policy',policy)
