@@ -17,10 +17,7 @@ const inputSchema = z.discriminatedUnion('type', [
 ]);
 type ShellRow = { key: string; label: string; pane: string | null; terminal: string | null; state: string };
 export function registerWorkbenchTerminals(app: FastifyInstance, store: Store, runtime: Runtime, auth: Auth, config: Config) {
-  // Additive, private metadata table. Never store terminal keystrokes or output.
-  store.db.exec(`CREATE TABLE IF NOT EXISTS workbench_shells (
-    key TEXT PRIMARY KEY, label TEXT NOT NULL, pane TEXT, terminal TEXT, state TEXT NOT NULL
-  )`);
+  // The storage migration owns durable shell metadata; no terminal content is persisted.
   const leases = new Map<string, () => void>();
   const lookup = (key: string) => store.db.prepare('SELECT * FROM workbench_shells WHERE key=?').get(key) as unknown as ShellRow | undefined;
   const allowed = new Set(config.workbenchTerminalHosts ?? []);
