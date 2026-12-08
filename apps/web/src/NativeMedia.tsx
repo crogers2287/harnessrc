@@ -34,6 +34,15 @@ export function MediaPreviewProvider({ children }: { children: ReactNode }) {
   const [selected, setSelected] = useState<Preview & { url: string }>();
   const dialog = useRef<HTMLDialogElement>(null);
   const [zoom, setZoom] = useState(1);
+  const [mode, setMode] = useState<'dock' | 'overlay'>('dock');
+  const [width, setWidth] = useState('medium');
+  const [desktop, setDesktop] = useState(() => matchMedia('(min-width: 1024px)').matches);
+  useEffect(() => {
+    const media = matchMedia('(min-width: 1024px)');
+    const update = () => setDesktop(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
   const [text, setText] = useState('');
   const [shareError, setShareError] = useState('');
   useEffect(() => {
@@ -54,7 +63,8 @@ export function MediaPreviewProvider({ children }: { children: ReactNode }) {
   }, [selected]);
   useEffect(() => {
     if (!selected) return;
-    dialog.current?.showModal();
+    const viewer = dialog.current;
+    if (viewer && !viewer.open) viewer.show();
     return () => URL.revokeObjectURL(selected.url);
   }, [selected]);
   return (
@@ -65,9 +75,12 @@ export function MediaPreviewProvider({ children }: { children: ReactNode }) {
       {selected && (
         <dialog
           ref={dialog}
-          className="image-preview"
+          className="image-preview workbench-artifact"
+          data-mode={desktop ? mode : "overlay"}
+          data-width={width}
           aria-label={`Preview ${selected.title}`}
           onClose={() => setSelected(undefined)}
+          onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); dialog.current?.close(); } }}
         >
           <header>
             <strong>{selected.title}</strong>
@@ -80,6 +93,13 @@ export function MediaPreviewProvider({ children }: { children: ReactNode }) {
               <X size={22} />
             </button>
           </header>
+          {desktop && (
+            <div className="workbench-artifact-controls">
+              <button type="button" aria-pressed={mode === 'dock'} onClick={() => setMode('dock')}>Dock</button>
+              <button type="button" aria-pressed={mode === 'overlay'} onClick={() => setMode('overlay')}>Overlay</button>
+              <label>Width <select value={width} onChange={(e) => setWidth(e.target.value)}><option value="narrow">Narrow</option><option value="medium">Medium</option><option value="wide">Wide</option></select></label>
+            </div>
+          )}
           {mediaKind(selected.name) === 'image' ? (
             <>
               <label>
