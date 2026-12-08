@@ -118,7 +118,7 @@ test('Zcode launch, approvals, replay, socket privacy and replacement owner are 
   const calls = path.join(dir, 'calls.jsonl');
   await writeFile(
     binary,
-    `#!/usr/bin/node
+    `#!/usr/bin/env node
 import {createInterface} from 'node:readline';
 import {appendFileSync} from 'node:fs';
 const rows=[];
