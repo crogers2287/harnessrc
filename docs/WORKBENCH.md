@@ -46,4 +46,4 @@ Current initial integration moves existing authorized image and text previews in
 
 ## Current branch status
 
-Committed initial workspace tab strip, collapsible CWD groups, scoped square-corner styling and composer sizing, artifact dock/overlay, shared terminal context helper and unit test source. Terminal provisioning/stream integration, full workbench tabs, cleanup endpoint, detached previews, dependency migration and live validation are still to implement. Do not deploy this branch as the completed redesign.
+The Workbench source implementation is committed, including the session-bound Herdr/xterm terminal, right inspector, artifact viewer, file explorer, command palette and reversible cleanup. See [WORKBENCH_HANDOFF.md](WORKBENCH_HANDOFF.md) for exact implemented behavior, remaining limitations, verification failures and live installation instructions. The approved design and acceptance gates above remain authoritative. Do not deploy or merge until the handoff verification gates pass.
