@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Reviewer-owned phase validator for docs/specs/gallery-android. Do not edit.
-# Usage: scripts/validate-phase.sh P1|P2|P3|P4|P5|P6
+# Usage: scripts/validate-phase.sh P1|P2|P3|P4|P5|P6|W2
 set -uo pipefail
 cd "$(dirname "$0")/.."
 phase="${1:?usage: validate-phase.sh P1..P6}"
@@ -41,6 +41,13 @@ case "$phase" in
     e2e "gallery" tests/e2e/gallery.spec.ts
     e2e "image, clipboard, attachment flows" tests/e2e/mobile.spec.ts -g "image|clipboard|attachment|screenshot"
     e2e "workbench shell" tests/e2e/workbench-shell.spec.ts
+    ;;
+  W2)
+    web_core
+    e2e "panels" tests/e2e/panels.spec.ts
+    e2e "workbench shell" tests/e2e/workbench-shell.spec.ts
+    e2e "gallery" tests/e2e/gallery.spec.ts tests/e2e/gallery-lazy.spec.ts
+    e2e "terminal, composer, image, clipboard flows" tests/e2e/mobile.spec.ts -g "terminal|Terminal|Workbench|composer|image|clipboard|attachment|screenshot"
     ;;
   P2 | P3 | P4 | P5)
     web_core
