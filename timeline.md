@@ -67,3 +67,11 @@ so density comes from layout. Later phases: phone bottom bar, tablet rail, launc
 - Cause: Codex sends progress updates with the `send_message_to_user(_async)` tool. The transcript normalizer filed them as `tool.invocation`.
 - Fix: `normalizeCodex` maps those calls to `assistant.message`; bad or empty arguments fall back to a tool row. Only new events are affected; already-stored updates stay in Activity.
 - Verified: tests 237/237, commit 711468a deployed, health 200.
+
+### REQ-005 — Integrate, verify and deploy Relay Workbench — 2026-12-07
+**Request:** "Pull the `feat/relay-workbench` branch … take ownership of completing, validating, integrating, and deploying the new Relay Workbench into our existing installation."
+**Status:** 🔄 IN-PROGRESS
+- Merged experiment/dsh-conversation-layout; prettier (5673623).
+- Zcode CI failure: fake binary shebang `#!/usr/bin/node` missing on runners → `#!/usr/bin/env node` (3f7fa92). 245/245 unit on Node 22 and 24.
+- Herdr 0.9.5 `terminal session control` protocol verified live; shell persists after `terminal.release`.
+- E2E regressions fixed: compact controls limited to `(min-width:1024px) and (pointer:fine)`; mobile drawer nav wraps; HTML artifact test asserts sandboxed iframe + View source.

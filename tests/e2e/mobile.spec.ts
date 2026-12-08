@@ -132,7 +132,9 @@ test('responsive inbox supports phone, landscape, tablet, desktop, zoom, and red
         height: b.getBoundingClientRect().height,
       })),
     );
-    expect(controls.filter((b: any) => b.height < 47)).toEqual([]);
+    // docs/WORKBENCH.md: fine-pointer desktop controls may be compact; touch widths keep 48px.
+    const minimum = width >= 1024 ? 24 : 47;
+    expect(controls.filter((b: any) => b.height < minimum)).toEqual([]);
   }
   await page.screenshot({ path: 'docs/screenshots/inbox-desktop.png' });
   await page.locator('button.session-row').filter({ hasText: 'Atlas API' }).click();
@@ -2818,6 +2820,10 @@ test('QOL text artifact preview and share preserve the exact file bytes', async 
     .filter({ hasText: 'QOL document' });
   await card.getByRole('button', { name: 'Preview file', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Preview qol-notes.html' });
+  // Workbench: generated HTML opens interactively in an opaque-origin sandbox; source stays exact.
+  const frame = dialog.locator('iframe.workbench-document-frame');
+  await expect(frame).toHaveAttribute('sandbox', 'allow-scripts');
+  await dialog.getByRole('button', { name: 'View source', exact: true }).click();
   await expect(dialog.locator('pre')).toHaveText(content);
   expect(await page.evaluate(() => (window as any).shouldNeverExecute)).toBeUndefined();
   await page.evaluate(() =>

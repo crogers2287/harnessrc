@@ -1405,10 +1405,11 @@ code {
   }
   .sidebar-nav {
     flex-direction: row;
+    flex-wrap: wrap;
     gap: 8px;
   }
   .sidebar-nav > button {
-    flex: 1;
+    flex: 1 1 calc(50% - 4px);
     justify-content: center;
     padding: 8px;
     font-size: 0.8125rem;
@@ -2345,6 +2346,8 @@ code {
   padding: 14px 18px 8px;
   line-height: 1.5;
   font: inherit;
+  /* The lazy RichResponse chunk re-injects OpenUI's light text colour after this sheet. */
+  color: var(--text);
 }
 .composer .openui-textarea:focus {
   box-shadow: none;
@@ -4387,7 +4390,7 @@ body,
 .relay-workbench .workbench-tab button:hover {
   background: var(--soft);
 }
-@media (min-width: 768px) {
+@media (min-width: 1024px) and (pointer: fine) {
   .relay-workbench .workbench-tab button {
     min-height: 34px;
   }
@@ -4510,6 +4513,9 @@ body,
   border-top: 1px solid #65758a;
   box-shadow: 0 -8px 24px #0004;
 }
+.relay-workbench .main-pane:has(> .workbench-terminal) {
+  padding-bottom: var(--workbench-terminal-height, 0px);
+}
 .relay-workbench .workbench-terminal header {
   display: flex;
   align-items: center;
@@ -4560,7 +4566,7 @@ body,
   border-radius: 2px;
   background: transparent;
 }
-@media (min-width: 768px) {
+@media (min-width: 1024px) and (pointer: fine) {
   .relay-workbench
     :is(.workbench-toolbar, .workbench-terminal header, .workbench-terminal-status)
     button {
@@ -4570,6 +4576,8 @@ body,
 @media (max-width: 767px) {
   .relay-workbench .workbench-terminal {
     height: min(440px, 75%);
+    /* Short phones: keep the conversation header and composer above the terminal reachable. */
+    max-height: max(160px, calc(100% - 380px));
   }
 }
 
@@ -4811,7 +4819,7 @@ body,
   color: var(--text);
   text-align: left;
 }
-@media (min-width: 768px) {
+@media (min-width: 1024px) and (pointer: fine) {
   .relay-workbench .workbench-file-row button,
   .relay-workbench .workbench-files-path button {
     min-height: 30px;
