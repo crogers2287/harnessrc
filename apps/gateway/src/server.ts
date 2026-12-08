@@ -115,7 +115,7 @@ export async function createGateway(
       .header('Access-Control-Expose-Headers', 'Content-Disposition, Content-Range, Accept-Ranges')
       .header(
         'Content-Security-Policy',
-        `default-src 'self'; connect-src 'self' ws: wss: ${config.tailnet?.endpoint ?? ''}; img-src 'self' data: blob: ${config.tailnet?.endpoint ?? ''}; media-src 'self' blob: ${config.tailnet?.endpoint ?? ''}; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src ${previewOrigins.length ? previewOrigins.join(' ') : "'none'"}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`,
+        `default-src 'self'; connect-src 'self' ws: wss: ${config.tailnet?.endpoint ?? ''}; img-src 'self' data: blob: ${config.tailnet?.endpoint ?? ''}; media-src 'self' blob: ${config.tailnet?.endpoint ?? ''}; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self' blob: ${[...relayOrigins, ...previewOrigins].join(' ')}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`,
       );
     const url = req.url.split('?')[0];
     if (!url.startsWith('/api/') && url !== '/ws') return;
@@ -525,6 +525,24 @@ export async function createGateway(
   // Cleanup is an explicit, reversible review operation. Only ended or saved
   // native sessions are eligible; offline/unknown or live idle sessions stay visible.
   app.get('/api/workbench/preview-origins', async req => ({ origins: req.device.admin ? previewOrigins : [] }));
+  // Generated single-file HTML receives an opaque sandbox origin. The route
+  // only serves already-published artifacts, never arbitrary filesystem paths.
+  app.get('/api/sessions/:id/workbench-html/:file', async (req, reply) => {
+    const {id,file}=z.object({id:z.string(),file:z.uuid()}).parse(req.params);
+    check(req,id);
+    if(!store.db.prepare('SELECT 1 FROM artifacts WHERE session_id=? AND attachment_id=?').get(id,file))
+      return reply.code(404).send({error:'Published artifact not found'});
+    const {row,bytes}=runtime.attachments.read(store.session(id),file,true);
+    if(!/\\.html?$/i.test(String(row.name))||bytes.length>5*1024*1024)
+      return reply.code(415).send({error:'Preview supports published HTML under 5 MiB'});
+    const policy = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors " + [...relayOrigins].join(' ');
+    return reply.header('Content-Security-Policy',policy)
+      .header('Cache-Control','private, no-store')
+      .header('Permissions-Policy','camera=(), microphone=(), geolocation=(), payment=(), usb=()')
+      .header('Referrer-Policy','no-referrer')
+      .header('X-Content-Type-Options','nosniff')
+      .type('text/html; charset=utf-8').send(bytes);
+  });
   app.get('/api/sessions/:id/workbench-artifacts', async req => {
     const { id } = z.object({ id: z.string() }).parse(req.params);
     check(req, id);
