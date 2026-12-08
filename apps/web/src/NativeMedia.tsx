@@ -11,7 +11,8 @@ import {
   mediaResourceUrl,
 } from '@harnessrc/client-sdk';
 
-type Preview = { blob: Blob; title: string; name: string };
+type Preview = { blob: Blob; title: string; name: string; htmlUrl?: string };
+const rasterMime = (name: string) => ({png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp',avif:'image/avif'} as Record<string,string>)[name.split('.').pop()?.toLowerCase()??''];
 export async function shareFile(blob: Blob, name: string) {
   const file = new File([blob], name, { type: blob.type || 'application/octet-stream' });
   if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file] });
@@ -45,6 +46,18 @@ export function MediaPreviewProvider({ children }: { children: ReactNode }) {
   }, []);
   const [text, setText] = useState('');
   const [shareError, setShareError] = useState('');
+  const [pdf, setPdf] = useState('');
+  const [htmlSource,setHtmlSource] = useState(false);
+  useEffect(()=>{
+    setPdf('');setHtmlSource(false);
+    if(!selected||!(/\.pdf$/i.test(selected.name)))return;
+    let stopped=false;let url='';
+    void selected.blob.slice(0,5).text().then(magic=>{
+      if(stopped||magic!=='%PDF-')return;
+      url=URL.createObjectURL(new Blob([selected.blob],{type:'application/pdf'}));setPdf(url);
+    });
+    return()=>{stopped=true;if(url)URL.revokeObjectURL(url);};
+  },[selected]);
   useEffect(() => {
     setZoom(1);
     setText('');
@@ -100,7 +113,15 @@ export function MediaPreviewProvider({ children }: { children: ReactNode }) {
               <label>Width <select value={width} onChange={(e) => setWidth(e.target.value)}><option value="narrow">Narrow</option><option value="medium">Medium</option><option value="wide">Wide</option></select></label>
             </div>
           )}
-          {mediaKind(selected.name) === 'image' ? (
+          {desktop && (selected.htmlUrl || pdf || rasterMime(selected.name) || textFile(selected.name)) && <button type="button" onClick={() => {
+            if(selected.htmlUrl&&!htmlSource){window.open(selected.htmlUrl,'_blank','noopener,noreferrer');return;}
+            if(pdf){window.open(pdf,'_blank','noopener,noreferrer');return;}
+            const mime=rasterMime(selected.name)||'text/plain';
+            const detached=URL.createObjectURL(new Blob([selected.blob],{type:mime}));
+            window.open(detached,'_blank','noopener,noreferrer');setTimeout(()=>URL.revokeObjectURL(detached),60000);
+          }}>Open in separate window</button>}
+          {selected.htmlUrl && <button type="button" onClick={()=>setHtmlSource(value=>!value)}>{htmlSource?'Interactive preview':'View source'}</button>}
+          {selected.htmlUrl && !htmlSource ? <iframe className="workbench-document-frame" title={selected.title} src={selected.htmlUrl} sandbox="allow-scripts" referrerPolicy="no-referrer"/> : pdf ? <><iframe className="workbench-document-frame" title={selected.title} src={pdf} sandbox=""/><p className="muted">PDF display depends on browser support. Use the separate window or download if it does not render.</p></> : mediaKind(selected.name) === 'image' ? (
             <>
               <label>
                 Zoom{' '}
@@ -246,7 +267,7 @@ export function NativeMedia({ event, index }: { event: Event; index: number }) {
         <strong>{title}</strong>
         <span>{name}</span>
       </div>
-      {textFile(name) && (
+      {(textFile(name) || rasterMime(name) || /\.pdf$/i.test(name)) && (
         <Button variant="secondary" onClick={() => void preview()} disabled={query.isFetching}>
           Preview file
         </Button>
@@ -357,7 +378,7 @@ export function GatewayFileLink({ path, children }: { path: string; children: Re
   );
 }
 
-export function FileActions({ name, load }: { name: string; load: () => Promise<Blob> }) {
+export function FileActions({ name, load, htmlUrl }: { name: string; load: () => Promise<Blob>; htmlUrl?: string }) {
   const show = useContext(PreviewContext);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -368,7 +389,7 @@ export function FileActions({ name, load }: { name: string; load: () => Promise<
     try {
       const blob = await load();
       if (share) await shareFile(blob, name);
-      else show({ blob, name, title: name });
+      else show({ blob, name, title: name, htmlUrl });
     } catch (e) {
       if (!(e instanceof DOMException && e.name === 'AbortError'))
         setError('Could not open the file. Try again.');
