@@ -1,5 +1,8 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { Store } from '@harnessrc/storage';
@@ -7,6 +10,13 @@ import { terminalContext, terminalContextKey } from '../../../packages/protocol/
 import type { Runtime } from './runtime.ts';
 import type { Auth } from './auth.ts';
 import type { Config } from './config.ts';
+
+/** systemd user units often omit ~/.local/bin from PATH, where the Herdr installer puts the CLI. */
+export function herdrBinary(env: NodeJS.ProcessEnv = process.env, home = homedir()): string {
+  if (env.RC_HERDR_BINARY) return env.RC_HERDR_BINARY;
+  const local = join(home, '.local', 'bin', 'herdr');
+  return existsSync(local) ? local : 'herdr';
+}
 
 const fail = (message: string, statusCode = 409) => Object.assign(new Error(message), { statusCode });
 const paneSchema = z.object({ pane_id: z.string(), terminal_id: z.string() });
@@ -144,11 +154,14 @@ export function registerWorkbenchTerminals(app: FastifyInstance, store: Store, r
         key = target.key;
         if (leases.has(key)) throw fail('Terminal already has a controller');
         leases.set(key, release);
-        child = spawn('herdr', ['terminal', 'session', 'control', pane.terminal_id, '--cols', String(query.cols), '--rows', String(query.rows)], {
+        child = spawn(herdrBinary(), ['terminal', 'session', 'control', pane.terminal_id, '--cols', String(query.cols), '--rows', String(query.rows)], {
           shell: false, env: { ...process.env, HERDR_SOCKET_PATH: target.client.path }, stdio: 'pipe',
         });
         child.stdin.on('error', () => close());
-        child.on('error', () => close(1011, 'Herdr controller unavailable'));
+        child.on('error', (error) => {
+          req.log.warn({ err: error }, 'Herdr terminal controller failed to start');
+          close(1011, 'Herdr controller unavailable');
+        });
         child.on('exit', () => close(1011, 'Herdr controller exited'));
         child.stderr.resume();
         child.stdout.setEncoding('utf8');

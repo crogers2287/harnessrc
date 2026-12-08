@@ -259,12 +259,12 @@ export function AttachmentPicker({
             <FilePlus2 size={20} />
             Files
           </button>
-          {pasteError && (
-            <p className="clipboard-error" role="alert">
-              {pasteError}
-            </p>
-          )}
         </div>
+      )}
+      {pasteError && (
+        <p className="clipboard-error" role="alert">
+          {pasteError}
+        </p>
       )}
       <input
         ref={photos}

@@ -70,3 +70,16 @@ test('workspace cleanup archives only reviewed ended sessions and protects open 
     assert.equal(restore.statusCode,200);
   }finally{await f.close();}
 });
+
+test('herdr CLI resolves RC_HERDR_BINARY, then ~/.local/bin/herdr, then PATH', async () => {
+  const { herdrBinary } = await import('../../../apps/gateway/src/workbench-terminal.ts');
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const home = mkdtempSync(join(tmpdir(), 'herdr-home-'));
+  assert.equal(herdrBinary({ RC_HERDR_BINARY: '/opt/herdr' }, home), '/opt/herdr');
+  assert.equal(herdrBinary({}, home), 'herdr');
+  mkdirSync(join(home, '.local', 'bin'), { recursive: true });
+  writeFileSync(join(home, '.local', 'bin', 'herdr'), '');
+  assert.equal(herdrBinary({}, home), join(home, '.local', 'bin', 'herdr'));
+});
