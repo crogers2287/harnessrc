@@ -1,10 +1,14 @@
 /* Explorer (session drawer) width resize handle — desktop only. */
-.wb .wb-sidebar {
-  position: relative;
+/* workbench.css sets the sidebar to position: static (same specificity, loaded later); the
+   separator must be anchored to the sidebar itself on desktop. */
+@media (min-width: 850px) {
+  .wb .wb-workspace > .wb-sidebar {
+    position: relative;
+  }
 }
 .wb-side-resize {
   position: absolute;
-  right: -3px;
+  right: 0; /* the sidebar clips overflow */
   top: 0;
   bottom: 0;
   width: 6px;
