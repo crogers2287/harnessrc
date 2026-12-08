@@ -68,6 +68,11 @@ the terminal is open.
 
 ## 5. Phones (< 850px)
 
+User decision (2026-12-08): "we dont need the moving panels on mobile mode, just desktop". All
+rearranging is desktop-only (>= 850px): terminal placement buttons and drag/drop zones, AND tab
+drag-reorder (on phones the tab row keeps its normal horizontal scroll; no drag handlers attached,
+no Alt+Shift+Arrow needed). Phones keep only minimize / maximize / hide and the touch resize handle.
+
 - Terminal: Minimize / Maximize / Hide present; `Move terminal to the right` absent; the resize
   separator works with touch; the composer is never covered in normal or minimized state.
 - No horizontal page overflow in any state.
