@@ -1,5 +1,7 @@
 # Relay Workbench — installation-agent handoff
 
+> **P0 visual correction:** Read [the owner-approved hard steer](../steer.md) before implementing or deploying. The original [interactive prototype](design-reference/relay-workbench.html) and [stylesheet](design-reference/relay-workbench-reference.css) are now committed as the exact visual source. Prior partial shell styling is rejected; port the reference DOM and styling into the real React application, preserve working native functions, and require screenshot parity before deployment.
+
 ## Mission
 
 Integrate and deploy the approved Cursor-inspired Relay Workbench into the EXISTING Relay/Herdr installation. This is an implementation branch, not a clean-room replacement. Continue from the committed code, resolve the verification failures, and deliver actual working software. Preserve all existing sessions, host mappings, permissions, queued messages, approvals, tokens, and native workers. Do not report success until the real installation passes the gates below.
