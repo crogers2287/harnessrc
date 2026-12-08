@@ -664,6 +664,7 @@ export function App() {
           sessions={sessions}
           activeId={selected.id}
           select={(id) => navigate({ session: id })}
+          reorder={workspaceTabs.setIds}
           add={() => (mobile ? openDrawer() : setPaletteOpen(true))}
           close={(id) => {
             const remaining = workspaceTabs.ids.filter((tab) => tab !== id);

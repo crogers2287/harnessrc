@@ -1,0 +1,23 @@
+.wb-tabs {
+  position: relative;
+}
+
+.wb-tab-drop {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--wb-accent, #3672d4);
+  pointer-events: none;
+}
+
+.wb-tab[data-dragging='true'] {
+  opacity: 0.5;
+}
+
+@media (min-width: 850px) {
+  .wb-tabs .wb-tab-label {
+    cursor: grab;
+  }
+}
