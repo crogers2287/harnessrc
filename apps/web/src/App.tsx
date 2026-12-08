@@ -1,3 +1,4 @@
+import { WorkspaceCleanup } from './WorkspaceCleanup.tsx';
 import { WorkbenchTerminal } from './WorkbenchTerminal.tsx';
 import { WorkspaceTabs, useWorkspaceTabs } from './WorkspaceTabs.tsx';
 import { conversationItems } from './conversation-items.ts';
@@ -556,6 +557,7 @@ export function App() {
             Needs attention{' '}
             <span className="count">{sessions.reduce((n, s) => n + s.pendingCount, 0)}</span>
           </button>
+          <button onClick={() => navigate({ view: 'cleanup' })}>Workspace cleanup</button>
           <button onClick={() => navigate({ view: 'settings' })}>
             <Settings size={20} aria-hidden="true" />
             Settings
@@ -585,6 +587,8 @@ export function App() {
             back={() => navigate(selected ? { session: selected.id } : {})}
             opened={(id) => navigate({ session: id })}
           />
+        ) : route.view === 'cleanup' ? (
+          <><PageHeader title="Workspace cleanup" back={() => navigate(selected ? {session:selected.id} : {})}/><WorkspaceCleanup sessions={sessions} openIds={workspaceTabs.ids} lastOpened={lastOpened}/></>
         ) : route.view === 'settings' ? (
           <SettingsView admin={!!auth.data.device.admin} back={() => navigate({})} />
         ) : route.view === 'attention' ? (
