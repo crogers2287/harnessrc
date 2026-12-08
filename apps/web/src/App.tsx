@@ -1,3 +1,4 @@
+import { WorkspacePalette } from './WorkspacePalette.tsx';
 import { WorkbenchInspector, type WorkbenchTab } from './WorkbenchInspector.tsx';
 import { WorkspaceCleanup } from './WorkspaceCleanup.tsx';
 import { WorkbenchTerminal } from './WorkbenchTerminal.tsx';
@@ -153,10 +154,15 @@ export function App() {
   const workspaceTabs = useWorkspaceTabs(route.session);
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [paletteOpen,setPaletteOpen] = useState(false);
+  const [sidebarHidden,setSidebarHidden] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<WorkbenchTab>('preview');
   const [inspectorMode, setInspectorMode] = useState<'dock' | 'overlay'>('dock');
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase()==='k' && !event.repeat) {
+        event.preventDefault(); setPaletteOpen(open=>!open); return;
+      }
       if (event.ctrlKey && event.code === 'Backquote' && !event.repeat) {
         event.preventDefault();
         setTerminalOpen(open => !open);
@@ -406,7 +412,7 @@ export function App() {
     (s) => !s.parentSessionId || !matching.some((parent) => parent.id === s.parentSessionId),
   );
   return (
-    <div className={`app dsh-layout-preview relay-workbench ${route.session || route.view ? 'has-detail' : ''}`}>
+    <div className={`app dsh-layout-preview relay-workbench ${sidebarHidden?'workbench-sidebar-hidden':''} ${route.session || route.view ? 'has-detail' : ''}`}>
       <SessionDrawer open={drawerOpen} close={closeDrawer}>
         <header className="brand">
           <div className="brand-mark">
@@ -572,6 +578,8 @@ export function App() {
       <main className="main-pane" inert={(drawerOpen && mobile) || (helperOpen && mobile)}>
         {(!helperOpen || !mobile) && !route.view && selected && (
           <div className="workbench-toolbar">
+            {!mobile && <button type="button" aria-pressed={!sidebarHidden} onClick={()=>setSidebarHidden(hidden=>!hidden)}>Projects</button>}
+            <button type="button" onClick={()=>setPaletteOpen(true)}>Search / commands</button>
             {!!auth.data.device.admin && <button type="button" aria-pressed={terminalOpen} onClick={() => setTerminalOpen(open => !open)}>Terminal</button>}
             <button type="button" aria-pressed={inspectorOpen} onClick={() => setInspectorOpen(open => !open)}>Workbench</button>
             {!!auth.data.device.admin && <button type="button" onClick={showHelper}>Assistant</button>}
@@ -641,6 +649,16 @@ export function App() {
       {inspectorOpen && selected && !route.view && !helperOpen && (
         <WorkbenchSessionInspector key={selected.id} session={selected} tab={inspectorTab} setTab={setInspectorTab} mode={inspectorMode} setMode={setInspectorMode} close={() => setInspectorOpen(false)}/>
       )}
+      {paletteOpen && <WorkspacePalette sessions={sessions} choose={id=>navigate({session:id})} close={()=>setPaletteOpen(false)}
+        actions={[
+          {label:'New session',run:()=>navigate({view:'new'})},
+          {label:'Workspace cleanup',run:()=>navigate({view:'cleanup'})},
+          {label:'Needs attention',run:()=>navigate({view:'attention'})},
+          {label:'Settings',run:()=>navigate({view:'settings'})},
+          ...(selected ? [{label:'Open workbench',run:()=>{navigate({session:selected.id});setInspectorOpen(true);}}] : []),
+          ...(selected&&auth.data.device.admin?[{label:'Open project terminal',run:()=>{navigate({session:selected.id});setTerminalOpen(true);}}]:[]),
+          ...(auth.data.device.admin?[{label:'Open assistant',run:showHelper}]:[])
+        ].filter(action=>action.label!=='New session'||!!auth.data.device.admin)} />}
       {!!auth.data.device.admin && (
         <HelperDrawer
           open={helperOpen}
