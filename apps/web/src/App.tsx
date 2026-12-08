@@ -1,3 +1,4 @@
+import { WorkbenchTerminal } from './WorkbenchTerminal.tsx';
 import { WorkspaceTabs, useWorkspaceTabs } from './WorkspaceTabs.tsx';
 import { conversationItems } from './conversation-items.ts';
 import { ProviderSwap } from './ProviderSwap.tsx';
@@ -148,6 +149,17 @@ export function App() {
   const query = useQueryClient();
   const [route, setRoute] = useState(getRoute);
   const workspaceTabs = useWorkspaceTabs(route.session);
+  const [terminalOpen, setTerminalOpen] = useState(false);
+  useEffect(() => {
+    const keydown = (event: KeyboardEvent) => {
+      if (event.ctrlKey && event.code === 'Backquote' && !event.repeat) {
+        event.preventDefault();
+        setTerminalOpen(open => !open);
+      }
+    };
+    window.addEventListener('keydown', keydown);
+    return () => window.removeEventListener('keydown', keydown);
+  }, []);
   const [collapsedGroups, setCollapsedGroups] = useState<string[]>([]);
   const [connection, setConnection] = useState<'connected' | 'reconnecting'>('reconnecting');
   const [filters, setFilters] = useState<FilterState>(() => {
@@ -551,6 +563,9 @@ export function App() {
         </nav>
       </SessionDrawer>
       <main className="main-pane" inert={(drawerOpen && mobile) || helperOpen}>
+        {!helperOpen && !route.view && selected && !!auth.data.device.admin && (
+          <div className="workbench-toolbar"><button type="button" aria-pressed={terminalOpen} onClick={() => setTerminalOpen(open => !open)}>Terminal</button></div>
+        )}
         {!helperOpen && !route.view && selected && (
           <WorkspaceTabs ids={workspaceTabs.ids} sessions={sessions} activeId={selected.id}
             select={(id) => navigate({ session: id })}
@@ -605,6 +620,9 @@ export function App() {
             </div>
             {inbox.error && <p role="alert">{inbox.error.message}</p>}
           </div>
+        )}
+        {terminalOpen && selected && !route.view && !helperOpen && !!auth.data.device.admin && (
+          <WorkbenchTerminal session={selected} hide={() => setTerminalOpen(false)} />
         )}
       </main>
       {!!auth.data.device.admin && (
