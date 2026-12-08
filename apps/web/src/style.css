@@ -3306,6 +3306,30 @@ body,
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
   gap: 16px;
 }
+.tool-media-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block: 4px 12px;
+}
+.tool-media-tile {
+  width: 120px;
+  height: 120px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  cursor: zoom-in;
+  object-fit: cover;
+}
+.tool-media-tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
 .native-media {
   display: block;
   min-width: 0;
@@ -3564,6 +3588,16 @@ body,
   flex: 0 0 20px;
   width: 20px;
   min-height: 20px;
+  margin: 0;
+}
+.provider-swap-form .handoff {
+  display: grid;
+  gap: 12px;
+  margin-top: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border, rgba(127, 127, 127, 0.3));
+}
+.provider-swap-form .handoff p {
   margin: 0;
 }
 
@@ -4418,3 +4452,165 @@ body,
 .relay-workbench .workbench-palette-results button[data-active='true']{background:var(--soft);}
 .relay-workbench .workbench-palette-results small{color:var(--muted);overflow-wrap:anywhere;}
 @media(min-width:768px){.relay-workbench.workbench-sidebar-hidden>.sidebar{display:none;}}
+
+/* Command center (REQ-001 item 3): one sidebar, informative rows, one header row, no stacked windows.
+   Tap targets stay 48px everywhere (the e2e suite enforces it); density comes from layout instead. */
+.dsh-layout-preview .session-row {
+  padding: 8px 12px;
+  gap: 8px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 76px;
+}
+.dsh-layout-preview .session-row-wrap .row-title {
+  padding-right: 40px;
+}
+.dsh-layout-preview .session-summary {
+  display: grid;
+  gap: 2px;
+}
+.dsh-layout-preview .session-summary > * {
+  min-width: 0;
+}
+.dsh-layout-preview .session-meta {
+  flex-wrap: nowrap;
+  margin-top: 0;
+  overflow: hidden;
+  /* Clear the ⋯ menu, which spans the first two lines. */
+  padding-right: 40px;
+}
+.dsh-layout-preview .session-meta span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsh-layout-preview .session-meta span:last-child {
+  flex-shrink: 0;
+}
+.dsh-layout-preview .session-summary p {
+  display: block;
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dsh-layout-preview .row-bottom {
+  margin-top: 2px;
+  flex-wrap: nowrap;
+  gap: 10px;
+  font-size: 0.6875rem;
+  overflow: hidden;
+}
+.dsh-layout-preview .row-bottom > * {
+  flex-shrink: 0;
+}
+.dsh-layout-preview .row-bottom time {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsh-layout-preview .attention-count {
+  font-weight: 600;
+}
+.dsh-layout-preview .unread {
+  top: 16px;
+  left: 4px;
+}
+
+/* Title row, then a single sub-row: picker · Chat/Activity · status · folder. */
+.conversation-subbar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px 20px;
+  min-width: 0;
+  padding-inline: 20px;
+  border-bottom: 1px solid var(--border);
+}
+.conversation-subbar .conversation-navigation {
+  flex: 0 1 auto;
+  min-width: 0;
+  flex-wrap: nowrap;
+  padding-inline: 0;
+  border-bottom: 0;
+}
+.conversation-subbar .conversation-picker {
+  min-width: 0;
+  max-width: 320px;
+}
+.conversation-subbar .chat-context-strip {
+  flex: 1 1 0;
+  min-width: 0;
+  justify-content: flex-end;
+  padding: 0;
+  border-bottom: 0;
+}
+.dsh-layout-preview .conversation-header {
+  padding-block: 4px;
+}
+.dsh-layout-preview .transcript {
+  max-width: 1120px;
+}
+
+/* Details pane: readable width, two-column facts, inline provider switch instead of a modal. */
+.dsh-layout-preview .page-content {
+  max-width: 960px;
+}
+.details-inline {
+  margin: 0 0 20px;
+  padding: 16px 20px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+}
+.details-inline h3 {
+  margin: 0 0 8px;
+  font-size: 1rem;
+}
+.provider-swap-form .handoff button {
+  justify-self: start;
+  min-height: 48px;
+  padding: 10px 16px;
+  background: var(--soft);
+  color: var(--accent);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  font-weight: 600;
+}
+@media (min-width: 900px) {
+  .dsh-layout-preview .details-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 32px;
+  }
+  .dsh-layout-preview .details-list > div {
+    grid-template-columns: 120px minmax(0, 1fr);
+    padding: 12px 0;
+  }
+}
+@media (min-width: 768px) {
+  .dsh-layout-preview .sidebar {
+    width: 340px;
+  }
+}
+@media (max-width: 600px) {
+  /* Phone: folder is in details; keep the sub-row to picker, tabs and status. */
+  .conversation-subbar {
+    padding-inline: 12px;
+    gap: 4px 12px;
+  }
+  .conversation-subbar .conversation-picker {
+    width: auto;
+  }
+  .conversation-subbar .agent-count,
+  .conversation-subbar .chat-context-strip > span:last-child {
+    display: none;
+  }
+  .conversation-subbar .conversation-tabs {
+    margin-top: 0;
+    gap: 12px;
+  }
+}

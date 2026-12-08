@@ -19,6 +19,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { deliverSteer } from './steering.ts';
 import { Launcher, launchRequestSchema } from './launch.ts';
 import { HelperConversations } from './helper.ts';
+import { compactionReport, continuationPrompt } from './handoff.ts';
+import { resolveTranscript } from '../../../packages/adapters/src/transcripts.ts';
 import { HelperAttention, helperNoticeSchema } from './helper-attention.ts';
 import { sessionUsage } from './usage.ts';
 import Fastify, { type FastifyRequest, type FastifyReply } from 'fastify';
@@ -26,7 +28,14 @@ import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
 import websocket from '@fastify/websocket';
 import staticPlugin from '@fastify/static';
-import { existsSync, mkdirSync, createReadStream, readFileSync, statSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  createReadStream,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { z, ZodError } from 'zod';
 import { MAX_ATTACHMENT_BYTES } from '../../../packages/storage/src/attachments.ts';
@@ -488,6 +497,51 @@ export async function createGateway(
     launchAdmin(req);
     return providerSwaps.restart(id, req.body, req.device.id);
   });
+  // Draft a continuation for any harness. Nothing launches here; the client
+  // edits the prompt and starts the new session through /api/launch.
+  app.post(
+    '/api/sessions/:id/handoff',
+    { config: { rateLimit: { max: 6, timeWindow: '1 minute' } } },
+    async (req) => {
+      const { id } = req.params as { id: string };
+      check(req, id);
+      launchAdmin(req);
+      const s = store.session(id);
+      const events = store.events(id, 0, 5000);
+      const summary = helper.summaryConnection();
+      const result = await compactionReport(
+        events,
+        summary?.connection,
+        summary?.headers ?? (() => ({})),
+      );
+      let transcriptPath: string | undefined;
+      const root = (config.transcripts as Record<string, string | undefined>)[s.harness];
+      if (root && ['claude', 'codex', 'omp'].includes(s.harness))
+        transcriptPath = await resolveTranscript(s, root).catch(() => undefined);
+      let reportPath: string | undefined;
+      try {
+        const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '');
+        const dir = path.join(config.dataDir, 'handoffs', `${id}-${stamp}`);
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        reportPath = path.join(dir, 'handoff.md');
+        writeFileSync(reportPath, result.report.trim() + '\n', { mode: 0o600 });
+      } catch {
+        reportPath = undefined;
+      }
+      store.audit(req.device.id, 'session.handoff.drafted', id, { source: result.source });
+      return {
+        sessionId: id,
+        cwd: s.cwd,
+        name: `${s.sessionName || s.project}`.slice(0, 70),
+        harness: s.harness,
+        source: result.source,
+        model: result.model,
+        diagnostic: result.diagnostic,
+        reportPath,
+        prompt: continuationPrompt(s, result.report, transcriptPath, reportPath),
+      };
+    },
+  );
   app.get('/api/sessions/:id/provider-swap/:requestId', async (req, reply) => {
     const { id, requestId } = z.object({ id: z.string(), requestId: z.uuid() }).parse(req.params);
     check(req, id);

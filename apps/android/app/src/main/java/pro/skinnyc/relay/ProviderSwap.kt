@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.util.UUID
 
@@ -99,4 +100,41 @@ fun ProviderSwapForm(vm: RelayModel, session: Session, close: () -> Unit) {
         }, enabled = !vm.working && confirmed && !session.busy && session.status in listOf("idle", "done") && profile?.optBoolean("connected") == true && selectedModel.isNotBlank() && (permissions.isEmpty() || permission.isNotBlank()), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Restart and resume") }
     }
     if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+    if (catalog != null || error.isNotBlank()) HandoffButton(vm, session, close)
+}
+
+/** Start a new session in any harness, seeded with a handoff report of this one. */
+@Composable
+fun HandoffButton(vm: RelayModel, session: Session, close: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+    Text("Continue in another harness", style = MaterialTheme.typography.titleMedium)
+    Text("Summarizes this conversation into a handoff report and opens a new session in the same folder with it as the first prompt. Pick any agent and model, and review the prompt before starting. This session stays as it is.", style = MaterialTheme.typography.bodySmall)
+    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+    OutlinedButton(onClick = {
+        busy = true; error = ""
+        scope.launch {
+            try {
+                // The summary model can take minutes on a long session.
+                val value = vm.api.api("/api/sessions/${session.id}/handoff", "POST", JSONObject(), timeoutSeconds = 185)
+                context.getSharedPreferences("relay", android.content.Context.MODE_PRIVATE).edit()
+                    .putString("launch.draft:${vm.api.base}", json(
+                        "cwd" to value.str("cwd"),
+                        "name" to "${value.str("name")} (handoff)".take(80),
+                        "prompt" to value.str("prompt"),
+                    ).toString()).commit()
+                close()
+                vm.commandAction = "new"
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                error = e.message ?: "Could not write the handoff report"
+            } finally { busy = false }
+        }
+    }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Text(if (busy) "Writing handoff report…" else "Continue in another harness")
+    }
 }

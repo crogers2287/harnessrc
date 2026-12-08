@@ -135,6 +135,11 @@ export class HelperConversations {
       return p.models;
     }
   }
+  /** First configured proxy connection, for one-shot server tasks such as handoff reports. */
+  summaryConnection() {
+    const p = this.connections[0];
+    return p ? { connection: p, headers: () => this.headers(p) } : undefined;
+  }
   private headers(p: HelperConnection): Record<string, string> {
     const key = p.apiKeyEnv ? process.env[p.apiKeyEnv] : undefined;
     if (p.apiKeyEnv && !key) throw new Error('Helper proxy credentials are not configured');

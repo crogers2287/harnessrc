@@ -1,0 +1,69 @@
+# Timeline
+
+Per-request log for this repo. Work before 2026-11-20 is recorded in `git log`
+(182 commits up to 0a374c8, version 0.1.41).
+
+## 2026-11-20
+
+### REQ-001 — Web UI redesign and cross-harness session handoff
+
+Source: Relay chat paste — "the web UI sucks … overlapping text, overlapping
+windows … I accidentally restarted [St. Charles Tile Estimator] with Codex …
+when I try to go back … it doesn't give me the option … create a compaction
+report on the prior session and then use prompt master to continue that
+session in the next harness."
+
+#### Items
+
+| Item                                                                        | Status   | Evidence                                                                                                       |
+| --------------------------------------------------------------------------- | -------- | -------------------------------------------------------------------------------------------------------------- |
+| 1. Unstick St. Charles Tile Estimator                                       | 🟡 fixed | Uncertain swap receipt reconciled to started (read-only receipt check). Queue still paused, left for the user. |
+| 2. Continue in another harness (LLM handoff report → prefilled new session) | 🟡 fixed | `packages/testing/src/handoff.test.ts` 3/3; full suite 235/235; typecheck and eslint clean                     |
+| 3. Web UI redesign, phase 1 (roundtable-reviewed)                           | 🟡 fixed | Unit 235/235; typecheck, eslint, build clean; e2e see below; before/after screenshots in session scratchpad    |
+
+#### Files modified
+
+- apps/gateway/src/handoff.ts — transcript, report brief, digest fallback, continuation prompt
+- apps/gateway/src/helper.ts — `summaryConnection()`
+- apps/gateway/src/server.ts — `POST /api/sessions/:id/handoff`
+- apps/web/src/ProviderSwap.tsx, SessionActions.tsx, style.css — handoff button, labels
+- docs/PROVIDER_SWAP.md — handoff section
+- tests/e2e/mobile.spec.ts — renamed button
+
+- apps/web/src/App.tsx — inline provider switch in details (no stacked Dialog), single header sub-row, details hide empty fields
+- apps/web/src/ComposerStatus.tsx — no "not reported / not exposed" filler
+- apps/web/src/style.css — command-center block: 340px sidebar, 3-line rows with ellipsis, one sub-row header, two-column details
+
+Phase 1 decisions (cfrproxy roundtable, 4 profiles): single sidebar, details/launcher/settings in the
+conversation pane, no stacked dialogs, hide placeholder text, 48px tap targets kept (e2e enforces it)
+so density comes from layout. Later phases: phone bottom bar, tablet rail, launcher/settings density.
+
+**REQ-001 status: IN-PROGRESS** (phase 1 deployed pending user review).
+
+### REQ-002 — From-scratch web redesign (no pills, phone-first) — 2026-11-20
+**Request:** "I just don't like the rounded pill buttons… make this a cool redesign from scratch for the web app… use [Open Design] to make sure we get the design nailed down."
+**Status:** 🟡 AWAITING DIRECTION PICK
+- Mockup `relay-redesign.html` is in Open Design on desktop2025, in project "Relay redesign" (id `relay-redesign`). It shows phone inbox, phone conversation and a 3-pane desktop console in two directions: A Console (dark, tech-utility) and B Paper (light, modern-minimal).
+- Principles:
+  - No rounded pills. Square hairline 48px controls.
+  - Status is shown by a row edge stripe.
+  - Rows are grouped Needs you, then Running, then Idle.
+  - Mono metadata line on each row.
+  - Desktop inspector replaces the details and provider dialogs.
+- Next: implement the chosen direction in apps/web (keep features, e2e role names and 48px targets), then build, test, deploy and screenshot.
+
+### REQ-003 — Android parity: Continue in another harness — 2026-11-22
+**Request:** "Why aren't the new session and session swap and UI updates pushed to the mobile app?"
+**Status:** ✅ DONE (APK 0.1.42-dsh-preview sent in chat)
+- Android already had new-session launch and provider swap. Handoff was web-only.
+- Added HandoffButton under the provider form (Model panel). It POSTs `/api/sessions/:id/handoff` with a 185 s timeout, saves a `launch.draft:<base>` prefill, and opens New session.
+- `RelayApi.api(..., timeoutSeconds)` gives per-call longer timeouts. LaunchScreen prefills cwd/name/prompt from the draft and clears it on submit.
+- Verified: `scripts/build-android.py --publish` BUILD SUCCESSFUL, sha256 553955b6…e7ab.
+- 2026-11-22 follow-up: user reported "The handoff got cutoff". The report now goes to `<dataDir>/handoffs/<session>-<stamp>/handoff.md` and the prefilled prompt only points at that file, with the inline report kept as a fallback if the write fails. Commit 296ae60, deployed, health 200, tests 236/236.
+
+### REQ-004 — Codex mid-turn messages hidden in Activity — 2026-12-07
+**Request:** "I never get these messages in the chat. I have to dig through the activity log to find them."
+**Status:** ✅ DONE
+- Cause: Codex sends progress updates with the `send_message_to_user(_async)` tool. The transcript normalizer filed them as `tool.invocation`.
+- Fix: `normalizeCodex` maps those calls to `assistant.message`; bad or empty arguments fall back to a tool row. Only new events are affected; already-stored updates stay in Activity.
+- Verified: tests 237/237, commit 711468a deployed, health 200.

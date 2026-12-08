@@ -39,6 +39,7 @@ function source(
         : {}),
       ...(record.promptId ? { nativePromptId: record.promptId } : {}),
       ...(record.isMeta ? { nativeMeta: true } : {}),
+      ...(record.isCompactSummary === true ? { compactSummary: true } : {}),
     },
     timestamp: typeof record.timestamp === 'string' ? record.timestamp : new Date(0).toISOString(),
     raw: record,
@@ -154,6 +155,17 @@ export function normalizeCodex(record: any, index: number): SourceEvent[] {
           text: textContent(p.content),
         }),
       ];
+    // Codex's mid-turn progress updates are addressed to the user, so they belong in chat.
+    if (p.type === 'function_call' && /^send_message_to_user(_async)?$/.test(p.name ?? '')) {
+      let message: unknown;
+      try {
+        message = JSON.parse(p.arguments ?? '{}')?.message;
+      } catch {
+        message = undefined;
+      }
+      if (typeof message === 'string' && message.trim())
+        return [source(record, p.id ?? prefix, 'assistant.message', { text: message })];
+    }
     if (p.type === 'function_call' || p.type === 'custom_tool_call')
       return [
         source(record, p.id ?? prefix, 'tool.invocation', {

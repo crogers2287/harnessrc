@@ -5,7 +5,18 @@ export type MessagePresentation = {
   command?: string;
   activity?: { title: string; summary: string; details: { label: string; value: string }[] };
 };
-export function presentUserMessage(text: string): MessagePresentation {
+const compactPrefix =
+  /^\s*This session is being continued from a previous conversation that ran out of context\./;
+export function presentUserMessage(text: string, compactSummary = false): MessagePresentation {
+  if (compactSummary || compactPrefix.test(text))
+    return {
+      text,
+      activity: {
+        title: 'Context compacted',
+        summary: 'Earlier conversation summarized for the agent',
+        details: [{ label: 'Summary', value: text.trim() }],
+      },
+    };
   const fields: Record<string, string> = {};
   let validCommand = true;
   const remainder = text.replace(
