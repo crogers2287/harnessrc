@@ -2,6 +2,7 @@ import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createRelayMcp } from '../../mcp/src/server.ts';
 import { RelayClient } from '../../mcp/src/client.ts';
+import { registerWorkbenchFiles } from './workbench-files.ts';
 import { registerWorkbenchTerminals } from './workbench-terminal.ts';
 import { dshTerminalOutput } from './dsh-terminal.ts';
 import { taskInputSchema } from '@harnessrc/protocol';
@@ -204,6 +205,7 @@ export async function createGateway(
       });
   };
   registerWorkbenchTerminals(app, store, runtime, auth, config);
+  registerWorkbenchFiles(app, store, runtime, config);
   app.get('/api/voice', async () => ({ enabled: voice.enabled, maxSeconds: 180 }));
   app.post(
     '/api/sessions/:id/dictation',
