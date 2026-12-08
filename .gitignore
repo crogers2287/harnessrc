@@ -15,3 +15,11 @@ apps/android/**/build/
 *.keystore
 
 apps/android/app/src/main/assets/rich/
+
+# Local scratch: tool-generated docs, logs, build cache, one-off scripts
+.plugin-config/
+.project-structure.md
+.relay-project-structure.md
+*.log
+tsconfig.tsbuildinfo
+scripts/.*.ts
