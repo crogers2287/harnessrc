@@ -278,3 +278,26 @@ export async function downloadResource(path: string): Promise<{ blob: Blob; name
       .join(''),
   };
 }
+
+/** Dedicated project filesystem transfer. The gateway derives the root from session identity. */
+export async function downloadWorkbenchFile(sessionId: string, relative: string): Promise<Blob> {
+  const route = '/api/sessions/' + encodeURIComponent(sessionId) + '/workbench-file?' + new URLSearchParams({relative});
+  const send = () => fetch(transportOrigin + route, { credentials: transportOrigin ? 'omit' : 'same-origin', signal: AbortSignal.timeout(35000) });
+  let response = await send();
+  if (response.status === 401) { await api('/api/auth/refresh',{method:'POST'}); response = await send(); }
+  if (!response.ok) throw new Error('Project file unavailable or outside the permitted directory');
+  return response.blob();
+}
+export async function uploadWorkbenchFile(sessionId: string, relative: string, file: File) {
+  const route = '/api/sessions/' + encodeURIComponent(sessionId) + '/workbench-file?' + new URLSearchParams({relative});
+  const response = await fetch(transportOrigin+route, {
+    method:'POST',credentials:transportOrigin?'omit':'same-origin',signal:AbortSignal.timeout(120000),
+    headers:{'Content-Type':'application/octet-stream','X-RC-Request':'1'},body:file,
+  });
+  const body=await response.json();
+  if(!response.ok)throw new ApiError(response.status,body.error??'Upload failed');
+  return body as {uploaded:boolean;relative:string};
+}
+export function artifactPreviewUrl(sessionId: string, fileId: string) {
+  return transportOrigin+'/api/sessions/'+encodeURIComponent(sessionId)+'/workbench-html/'+encodeURIComponent(fileId);
+}
