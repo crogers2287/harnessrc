@@ -22,7 +22,7 @@ export function registerWorkbenchTerminals(app: FastifyInstance, store: Store, r
     key TEXT PRIMARY KEY, label TEXT NOT NULL, pane TEXT, terminal TEXT, state TEXT NOT NULL
   )`);
   const leases = new Map<string, () => void>();
-  const lookup = (key: string) => store.db.prepare('SELECT * FROM workbench_shells WHERE key=?').get(key) as ShellRow | undefined;
+  const lookup = (key: string) => store.db.prepare('SELECT * FROM workbench_shells WHERE key=?').get(key) as unknown as ShellRow | undefined;
   const allowed = new Set(config.workbenchTerminalHosts ?? []);
   const resolve = (req: FastifyRequest, id: string) => {
     if (!req.device.admin) throw fail('Administrator required for host shell access', 403);
@@ -38,6 +38,8 @@ export function registerWorkbenchTerminals(app: FastifyInstance, store: Store, r
     const target = resolve(req, id);
     if (target.key !== key) throw fail('Session host, CWD or generation changed');
     await runtime.assertBinding(target.session);
+    const native = await target.client.assertBinding(target.session);
+    if ((native.foreground_cwd ?? native.cwd) !== target.context.cwd) throw fail('Native working directory changed; refresh the session');
     if (resolve(req, id).key !== key) throw fail('Session context changed during verification');
     return target;
   };
@@ -105,7 +107,7 @@ export function registerWorkbenchTerminals(app: FastifyInstance, store: Store, r
       clearInterval(timer); clearTimeout(startup);
       if (key && leases.get(key) === release) leases.delete(key);
       if (child) {
-        child.stdin.end(JSON.stringify({ type: 'terminal.release' }) + '\n');
+        if (!child.stdin.destroyed) child.stdin.end(JSON.stringify({ type: 'terminal.release' }) + '\n');
         // End only the CLI controller, never the Herdr-owned PTY.
         const proc = child;
         const kill = setTimeout(() => proc.kill(), 1000); kill.unref();
