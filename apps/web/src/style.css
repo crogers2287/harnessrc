@@ -4305,3 +4305,40 @@ body,
   .relay-workbench .workbench-project { min-height: 32px; }
   .relay-workbench .sidebar .session-row { padding-block: 6px; }
 }
+
+/* Native media remains event-authorized. This pane only presents already downloaded bytes. */
+.relay-workbench .workbench-artifact {
+  --artifact-width: min(480px, 100%);
+  position: absolute;
+  inset: 0 0 0 auto;
+  margin: 0;
+  width: var(--artifact-width);
+  max-width: 100%;
+  height: 100%;
+  max-height: 100%;
+  border: 0;
+  border-inline-start: 1px solid var(--border);
+  border-radius: 0;
+  z-index: 30;
+  background: var(--surface);
+  color: var(--text);
+  overflow: auto;
+}
+.relay-workbench .workbench-artifact[open] { display: flex; flex-direction: column; gap: 12px; }
+.relay-workbench .workbench-artifact header { flex-shrink: 0; }
+.relay-workbench .workbench-artifact-controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.relay-workbench .workbench-artifact-controls button { border: 1px solid var(--border); border-radius: 3px; padding: 4px 10px; }
+.relay-workbench .workbench-artifact-controls button[aria-pressed='true'] { background: var(--soft); }
+.relay-workbench .workbench-artifact-controls label { flex-direction: row; align-items: center; }
+.relay-workbench .workbench-artifact-controls select { min-height: 32px; }
+@media (min-width: 1024px) {
+  .relay-workbench .workbench-artifact[data-width='narrow'] { --artifact-width: 320px; }
+  .relay-workbench .workbench-artifact[data-width='medium'] { --artifact-width: 420px; }
+  .relay-workbench .workbench-artifact[data-width='wide'] { --artifact-width: min(560px, 42vw); }
+  .relay-workbench .main-pane:has(> .workbench-artifact[data-mode='dock'][data-width='narrow'][open]) { padding-inline-end: 320px; }
+  .relay-workbench .main-pane:has(> .workbench-artifact[data-mode='dock'][data-width='medium'][open]) { padding-inline-end: 420px; }
+  .relay-workbench .main-pane:has(> .workbench-artifact[data-mode='dock'][data-width='wide'][open]) { padding-inline-end: min(560px, 42vw); }
+}
+@media (max-width: 1023px) {
+  .relay-workbench .workbench-artifact { --artifact-width: 100%; }
+}
