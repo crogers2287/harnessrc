@@ -74,6 +74,8 @@ export async function createGateway(
   const providerSwaps = new ProviderSwaps(runtime, launcher);
   const tailnet = new TailnetAuth(options.tailnetLookup);
   const auth = new Auth(store, config.dataDir);
+  const relayOrigins = new Set([new URL(config.origin).origin, ...(config.tailnet ? [new URL(config.tailnet.endpoint).origin] : [])]);
+  const previewOrigins = [...new Set(config.workbenchPreviewOrigins ?? [])].filter(origin => !relayOrigins.has(origin));
   const app = Fastify({ logger: false, bodyLimit: 256 * 1024, trustProxy: false });
   app.addContentTypeParser(
     'application/octet-stream',
@@ -112,7 +114,7 @@ export async function createGateway(
       .header('Access-Control-Expose-Headers', 'Content-Disposition, Content-Range, Accept-Ranges')
       .header(
         'Content-Security-Policy',
-        `default-src 'self'; connect-src 'self' ws: wss: ${config.tailnet?.endpoint ?? ''}; img-src 'self' data: blob: ${config.tailnet?.endpoint ?? ''}; media-src 'self' blob: ${config.tailnet?.endpoint ?? ''}; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`,
+        `default-src 'self'; connect-src 'self' ws: wss: ${config.tailnet?.endpoint ?? ''}; img-src 'self' data: blob: ${config.tailnet?.endpoint ?? ''}; media-src 'self' blob: ${config.tailnet?.endpoint ?? ''}; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src ${previewOrigins.length ? previewOrigins.join(' ') : "'none'"}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`,
       );
     const url = req.url.split('?')[0];
     if (!url.startsWith('/api/') && url !== '/ws') return;
@@ -520,6 +522,16 @@ export async function createGateway(
   }));
   // Cleanup is an explicit, reversible review operation. Only ended or saved
   // native sessions are eligible; offline/unknown or live idle sessions stay visible.
+  app.get('/api/workbench/preview-origins', async req => ({ origins: req.device.admin ? previewOrigins : [] }));
+  app.get('/api/sessions/:id/workbench-artifacts', async req => {
+    const { id } = z.object({ id: z.string() }).parse(req.params);
+    check(req, id);
+    const { before } = z.object({ before: z.coerce.number().int().positive().default(Number.MAX_SAFE_INTEGER) }).parse(req.query);
+    const rows = store.db.prepare(`SELECT sequence,body FROM events WHERE session_id=? AND sequence<?
+      AND (json_extract(body,'$.kind')='artifact.created' OR json_type(body,'$.data.nativeFiles')='array')
+      ORDER BY sequence DESC LIMIT 50`).all(id,before);
+    return { events: rows.map(row => ({...JSON.parse(String(row.body)),sequence:Number(row.sequence)})), hasMore: rows.length === 50 };
+  });
   app.post('/api/workbench/archive', async req => {
     const { ids, protectedIds } = z.object({
       ids: z.array(z.string().min(1).max(128)).min(1).max(100),
