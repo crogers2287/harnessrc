@@ -28,6 +28,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -41,6 +43,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -144,57 +147,60 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
         modifier = if(helperOpen) Modifier.clearAndSetSemantics { } else Modifier,
         drawerState = drawer,
         drawerContent = {
-            ModalDrawerSheet(modifier = Modifier.widthIn(max = 340.dp).fillMaxHeight()) {
+            ModalDrawerSheet(
+                modifier = Modifier.widthIn(max = 340.dp).fillMaxHeight(),
+                drawerShape = androidx.compose.ui.graphics.RectangleShape,
+                drawerContainerColor = wb.panel,
+            ) {
+                // Web Workbench sidebar: PROJECTS header with +, filter field, filters, grouped sessions.
                 Row(
-                    Modifier.fillMaxWidth().padding(start = 22.dp, top = 12.dp, end = 8.dp),
+                    Modifier.fillMaxWidth().padding(start = 14.dp, top = 6.dp, end = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            "Relay",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            if (vm.connected) "Connected to ${vm.gatewayName}" else "Reconnecting…",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    Text(
+                        "PROJECTS",
+                        Modifier.weight(1f).semantics { contentDescription = "Projects" },
+                        style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.6.sp),
+                        fontWeight = FontWeight.Bold,
+                        color = wb.text,
+                    )
+                    ActionIcon(Icons.Outlined.Add, "New session") {
+                        screen = "new"
+                        scope.launch { drawer.close() }
                     }
                     ActionIcon(Icons.Outlined.Close, "Close sessions") {
                         scope.launch { drawer.close() }
                     }
                 }
-                FilledTonalButton(
-                    onClick = {
-                        screen = "new"
-                        scope.launch { drawer.close() }
-                    },
-                    modifier =
-                        Modifier.fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp)
-                            .heightIn(min = 48.dp),
-                ) {
-                    Icon(Icons.Outlined.Add, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("New session")
-                }
                 var query by rememberSaveable { mutableStateOf("") }
                 var agent by rememberSaveable { mutableStateOf("All") }
                 var showSaved by rememberSaveable { mutableStateOf(false) }
+                var attentionOnly by rememberSaveable { mutableStateOf(false) }
                 var collapsedProjects by rememberSaveable { mutableStateOf("") }
                 val collapsed = collapsedProjects.split('\n').filter { it.isNotEmpty() }.toSet()
-                OutlinedTextField(
+                androidx.compose.foundation.text.BasicTextField(
                     query,
                     { query = it },
-                    placeholder = { Text("Search sessions or folders") },
-                    leadingIcon = { Icon(Icons.Outlined.Search, null) },
                     singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = wb.text),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(wb.blue),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+                        .semantics { contentDescription = "Filter projects or sessions" },
+                    decorationBox = { field ->
+                        Box(
+                            Modifier.fillMaxWidth().heightIn(min = 36.dp)
+                                .background(wb.field, WorkbenchShape)
+                                .border(1.dp, wb.fieldLine, WorkbenchShape)
+                                .padding(horizontal = 9.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (query.isEmpty()) Text("Filter projects or sessions", style = MaterialTheme.typography.bodyMedium, color = wb.subtle)
+                            field()
+                        }
+                    },
                 )
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(listOf("All") + vm.sessions.map { it.agent }.distinct().sorted()) { name
@@ -217,6 +223,7 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
                     vm.sessions
                         .filter { s ->
                             (agent == "All" || s.agent == agent) &&
+                                (!attentionOnly || s.pending > 0 || s.status == "blocked") &&
                                 (showSaved ||
                                     (!s.data.optBoolean("archived") &&
                                         s.status != "ended" &&
@@ -247,15 +254,12 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
                             })
                         }
                     items(members, key = { it.id }) { s ->
-                        Column(
+                        val active = s.id == vm.selected
+                        val accentRule = wb.blue
+                        Row(
                             Modifier.fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(
-                                    if (s.id == vm.selected)
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    else MaterialTheme.colorScheme.surface
-                                )
+                                .background(if (active) wb.active else Color.Transparent)
+                                .drawBehind { if (active) drawRect(accentRule, size = androidx.compose.ui.geometry.Size(2.dp.toPx(), size.height)) }
                                 .combinedClickable(
                                     onClick = {
                                         vm.choose(s.id)
@@ -264,69 +268,54 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
                                     },
                                     onLongClick = { rowActions = s },
                                 )
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .padding(start = if (vm.groupByDir) 30.dp else 14.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                StatusDot(dotTone(s))
-                                Spacer(Modifier.width(8.dp))
+                            StatusDot(dotTone(s))
+                            Column(Modifier.weight(1f).padding(start = 9.dp)) {
                                 Text(
                                     s.title,
-                                    Modifier.weight(1f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    fontWeight = FontWeight.SemiBold,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (active) wb.activeText else wb.text,
                                 )
-                                if (s.pending > 0) Badge { Text("${s.pending}") }
+                                Text(
+                                    listOf(s.data.str("hostId"), s.profile.ifBlank { s.agent }, status(s.status), if (s.queued > 0) "${s.queued} queued" else "")
+                                        .filter { it.isNotBlank() }
+                                        .joinToString(" · "),
+                                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
+                                    color = wb.muted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
-                            Text(
-                                listOf(s.agent, s.profile, s.data.str("hostId"))
-                                    .filter { it.isNotBlank() }
-                                    .joinToString(" · "),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            Text(
-                                s.cwd,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                sessionRecencyLabel(s, vm.lastOpenedAt),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Row(
-                                Modifier.padding(top = 5.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(status(s.status), style = MaterialTheme.typography.labelSmall)
-                                if (s.queued > 0)
-                                    Text(
-                                        "${s.queued} queued",
-                                        style = MaterialTheme.typography.labelSmall,
-                                    )
-                            }
+                            if (s.pending > 0) Badge(containerColor = wb.accent, contentColor = Color.White) { Text("${s.pending}") }
                         }
                     }
                     }
                 }
-                Row(
-                    Modifier.fillMaxWidth().padding(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(onClick = { helperOpen = true; scope.launch { drawer.close() } }) { Text("Helper") }
-                    TextButton(onClick = { showSaved = !showSaved }) {
-                        Text(if (showSaved) "Hide saved" else "Show saved")
+                // Web sidebar footer: one row per workspace action, with counts.
+                HorizontalDivider(color = wb.line)
+                @Composable
+                fun FooterRow(icon: ImageVector, label: String, count: String = "", onClick: () -> Unit) =
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(onClick = onClick).padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(icon, null, Modifier.size(17.dp), tint = wb.muted)
+                        Text(label, Modifier.weight(1f).padding(start = 10.dp), style = MaterialTheme.typography.bodyMedium, color = wb.text)
+                        if (count.isNotEmpty()) Text(count, style = MaterialTheme.typography.labelSmall, color = wb.muted)
                     }
-                    TextButton(onClick = { cleanup = true; scope.launch { drawer.close() } }) { Text("Clean up") }
-                    Spacer(Modifier.weight(1f))
-                    ActionIcon(Icons.Outlined.Settings, "Settings") {
-                        screen = "settings"
-                        scope.launch { drawer.close() }
-                    }
-                }
+                FooterRow(
+                    Icons.Outlined.NotificationsNone,
+                    if (attentionOnly) "Show all sessions" else "Needs attention",
+                    "${vm.sessions.count { it.pending > 0 || it.status == "blocked" }}",
+                ) { attentionOnly = !attentionOnly }
+                FooterRow(Icons.Outlined.Inventory2, "Workspace cleanup") { cleanup = true; scope.launch { drawer.close() } }
+                FooterRow(Icons.Outlined.History, if (showSaved) "Hide saved sessions" else "Show saved sessions") { showSaved = !showSaved }
+                FooterRow(Icons.Outlined.SupportAgent, "Relay helper") { helperOpen = true; scope.launch { drawer.close() } }
+                FooterRow(Icons.Outlined.Settings, "Settings") { screen = "settings"; scope.launch { drawer.close() } }
             }
         },
     ) {
@@ -367,40 +356,48 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
                             nativeKeyboardVisible ||
                                 WindowInsets.ime.getBottom(LocalDensity.current) > 0
                         if (!keyboard) {
+                            // Web Workbench top bar: sidebar toggle, product name, palette field, terminal, Workbench.
                             Row(
-                                Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+                                Modifier.fillMaxWidth().background(wb.top).height(44.dp).padding(horizontal = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 ActionIcon(Icons.Outlined.Menu, "Open sessions") {
                                     scope.launch { drawer.open() }
                                 }
-                                Column(
-                                    Modifier.weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable { screen = "details" }
-                                        .padding(6.dp)
+                                Text("Relay", style = MaterialTheme.typography.titleSmall, color = wb.text)
+                                Spacer(Modifier.width(10.dp))
+                                Row(
+                                    Modifier.weight(1f).height(30.dp)
+                                        .clip(WorkbenchShape)
+                                        .background(wb.field)
+                                        .border(1.dp, wb.fieldLine, WorkbenchShape)
+                                        .clickable(onClickLabel = "Command palette") { palette = true }
+                                        .semantics { contentDescription = "Command palette" }
+                                        .padding(horizontal = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
+                                    Icon(Icons.Outlined.Search, null, Modifier.size(16.dp), tint = wb.muted)
                                     Text(
-                                        vm.session?.title ?: "Your agents",
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        vm.session?.subtitle ?: "Relay",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        "Find a session or action",
+                                        Modifier.padding(start = 6.dp),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = wb.subtle,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                ActionIcon(Icons.Outlined.Search, "Command palette") { palette = true }
-                                ActionIcon(Icons.Outlined.Dashboard, "Workbench", enabled = vm.session != null) { workbench = !workbench }
                                 ActionIcon(Icons.Outlined.Terminal, "Terminal", enabled = vm.session != null) { terminal = !terminal }
-                                ActionIcon(Icons.Outlined.MoreHoriz, "Session details") {
-                                    screen = "details"
+                                OutlinedButton(
+                                    onClick = { workbench = !workbench },
+                                    enabled = vm.session != null,
+                                    modifier = Modifier.padding(end = 6.dp).height(30.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                ) {
+                                    Icon(Icons.Outlined.Dashboard, null, Modifier.size(16.dp))
+                                    Text("Workbench", Modifier.padding(start = 5.dp), style = MaterialTheme.typography.bodySmall)
                                 }
                             }
+                            HorizontalDivider(color = wb.line)
                         }
                         if (!keyboard && vm.openTabs.isNotEmpty())
                             OpenSessionTabs(
@@ -417,6 +414,27 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
                                     }
                                 },
                             )
+                        if (!keyboard) vm.session?.let { current ->
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .clickable(onClickLabel = "Session details") { screen = "details" }
+                                    .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(current.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        listOf(projectName(current), current.data.str("hostId"), current.subtitle).filter { it.isNotBlank() }.joinToString(" / "),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = wb.muted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Text(status(current.status), style = MaterialTheme.typography.bodySmall, color = wb.muted, modifier = Modifier.padding(horizontal = 6.dp))
+                                ActionIcon(Icons.Outlined.MoreHoriz, "Session details") { screen = "details" }
+                            }
+                        }
                         if (!vm.connected)
                             Row(
                                 Modifier.fillMaxWidth()
@@ -642,7 +660,7 @@ fun Chat(vm: RelayModel, modifier: Modifier, activityOnly: Boolean = false) {
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(22.dp, 22.dp, 6.dp, 22.dp),
+                            shape = WorkbenchShape,
                             modifier = Modifier.widthIn(max = 620.dp).fillMaxWidth(0.9f),
                         ) {
                             Text(
@@ -776,7 +794,7 @@ fun Message(vm: RelayModel, event: ChatEvent) {
         Column {
             Row(
                 Modifier.fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(4.dp))
                     .clickable { expanded = !expanded }
                     .heightIn(min = 48.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -811,17 +829,18 @@ fun Message(vm: RelayModel, event: ChatEvent) {
     }
     Column(
         Modifier.fillMaxWidth(),
-        horizontalAlignment = if (user) Alignment.End else Alignment.Start,
+        horizontalAlignment = Alignment.Start,
     ) {
         Column(
-            Modifier.widthIn(max = if (user) 620.dp else 820.dp)
+            Modifier.widthIn(max = 820.dp)
                 .then(
-                    if (user)
-                        Modifier.padding(start = 26.dp)
-                            .clip(RoundedCornerShape(22.dp, 22.dp, 6.dp, 22.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(16.dp)
-                    else Modifier
+                    if (user) {
+                        val rule = wb.userRule
+                        Modifier.fillMaxWidth()
+                            .background(wb.user)
+                            .drawBehind { drawRect(rule, size = androidx.compose.ui.geometry.Size(2.dp.toPx(), size.height)) }
+                            .padding(start = 16.dp, end = 14.dp, top = 10.dp, bottom = 10.dp)
+                    } else Modifier
                 )
         ) {
             if (event.kind == "artifact.created" && event.body.str("openui").isNotBlank()) RichArtifact(vm, event.body.str("openui"), event.id)
@@ -891,7 +910,7 @@ fun ActivityGroup(vm: RelayModel, events: List<ChatEvent>) {
     Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(4.dp))
                 .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
                 .clickable(role = androidx.compose.ui.semantics.Role.Button) { expanded = !expanded }
                 .heightIn(min = 48.dp)
@@ -931,7 +950,7 @@ fun ToolMediaStrip(vm: RelayModel, events: List<ChatEvent>) {
             val name = path.substringAfterLast('/')
             Box(
                 Modifier.size(112.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(4.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .clickable(onClickLabel = "Open $name") {
                         val key = "native:${event.id}:0"
@@ -1092,11 +1111,12 @@ fun Composer(vm: RelayModel) {
         }
     }
     Surface(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-        shape = RoundedCornerShape(26.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
+        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+        shape = WorkbenchShape,
+        color = wb.user,
+        border = androidx.compose.foundation.BorderStroke(1.dp, wb.composerLine),
     ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
             if (vm.attachments.isNotEmpty())
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(vm.attachments, key = { it.str("id") }) { file ->
@@ -1190,8 +1210,8 @@ fun Composer(vm: RelayModel) {
             }
             NativeComposer(
                 vm.draft,
-                MaterialTheme.colorScheme.onSurface,
-                MaterialTheme.colorScheme.onSurfaceVariant,
+                wb.text,
+                wb.subtle,
                 vm::edit,
                 { uri, lease -> vm.addUri(uri, lease) },
                 Modifier.fillMaxWidth().heightIn(min = 48.dp, max = 164.dp),
@@ -1199,7 +1219,6 @@ fun Composer(vm: RelayModel) {
                 onEscape = { if (canEscape) vm.command("/esc", preserveDraft = true) },
             )
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                ActionIcon(Icons.Outlined.Keyboard, "Quick shortcuts", !vm.working && !vm.sending && (vm.session?.can("sendMessage") == true || vm.session?.can("steerActiveTurn") == true)) { vm.commandAction = "help" }
                 Box {
                     ActionIcon(
                         Icons.Outlined.Add,
@@ -1273,16 +1292,38 @@ fun Composer(vm: RelayModel) {
                         )
                     }
                 }
-                Box(Modifier.weight(1f)) {
-                    TextButton(onClick = { modeMenu = true }, enabled = modes.isNotEmpty()) {
+                if (vm.voiceEnabled || live.available)
+                    ActionIcon(
+                        Icons.Outlined.Mic,
+                        "Dictate message",
+                        !listening && !vm.transcribing,
+                    ) {
+                        if (
+                            ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO,
+                            ) == PackageManager.PERMISSION_GRANTED
+                        )
+                            startDictation()
+                        else permission.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                Spacer(Modifier.weight(1f))
+                ActionIcon(Icons.Outlined.Keyboard, "Quick shortcuts", !vm.working && !vm.sending && (vm.session?.can("sendMessage") == true || vm.session?.can("steerActiveTurn") == true)) { vm.commandAction = "help" }
+                Box {
+                    TextButton(
+                        onClick = { modeMenu = true },
+                        enabled = modes.isNotEmpty(),
+                        colors = ButtonDefaults.textButtonColors(contentColor = wb.muted),
+                    ) {
                         Text(
                             when (mode) {
-                                "steer" -> "Steer"
+                                "steer" -> "Steer turn"
                                 "queue" -> "Queue"
-                                else -> "Send"
-                            }
+                                else -> "Send message"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
                         )
-                        Icon(Icons.Outlined.ExpandMore, null, Modifier.size(18.dp))
+                        Icon(Icons.Outlined.ExpandMore, null, Modifier.size(16.dp))
                     }
                     DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
                         modes.forEach { value ->
@@ -1304,22 +1345,7 @@ fun Composer(vm: RelayModel) {
                         }
                     }
                 }
-                if (vm.voiceEnabled || live.available)
-                    ActionIcon(
-                        Icons.Outlined.Mic,
-                        "Dictate message",
-                        !listening && !vm.transcribing,
-                    ) {
-                        if (
-                            ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.RECORD_AUDIO,
-                            ) == PackageManager.PERMISSION_GRANTED
-                        )
-                            startDictation()
-                        else permission.launch(Manifest.permission.RECORD_AUDIO)
-                    }
-                FilledIconButton(
+                Button(
                     onClick = { if (showStop) vm.command("/esc", preserveDraft = true) else vm.send(mode) },
                     enabled =
                         if (showStop) !vm.working && !vm.sending else
@@ -1331,14 +1357,17 @@ fun Composer(vm: RelayModel) {
                             vm.uploading == 0 &&
                             (vm.draft.isNotBlank() || vm.attachments.isNotEmpty()) &&
                             vm.outgoing?.str("state") != "uncertain",
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier.heightIn(min = 36.dp).semantics {
+                        contentDescription = if (showStop) "Stop turn" else "${mode.replaceFirstChar { it.uppercase() }} instruction"
+                    },
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                 ) {
                     if (vm.sending)
                         CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     else
-                        Icon(
-                            if (showStop) Icons.Outlined.Stop else Icons.Outlined.ArrowUpward,
-                            if (showStop) "Stop turn" else "${mode.replaceFirstChar { it.uppercase() }} instruction",
+                        Text(
+                            if (showStop) "Stop" else when (mode) { "steer" -> "Steer"; "queue" -> "Queue"; else -> "Send" },
+                            style = MaterialTheme.typography.labelLarge,
                         )
                 }
             }

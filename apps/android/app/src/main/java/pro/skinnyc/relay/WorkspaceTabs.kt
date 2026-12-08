@@ -15,6 +15,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -47,10 +50,10 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun StatusDot(tone: DotTone, modifier: Modifier = Modifier) {
     val color = when (tone) {
-        DotTone.WAIT -> Color(0xFFD29922)
-        DotTone.RUN -> Color(0xFF3FB950)
-        DotTone.FAIL -> Color(0xFFE5534B)
-        DotTone.IDLE -> MaterialTheme.colorScheme.outline
+        DotTone.WAIT -> wb.amber
+        DotTone.RUN -> wb.green
+        DotTone.FAIL -> wb.red
+        DotTone.IDLE -> wb.subtle
     }
     Box(
         modifier
@@ -80,19 +83,22 @@ fun OpenSessionTabs(
         val index = visible.indexOfFirst { it.id == selected }
         if (index >= 0) listState.animateScrollToItem(index)
     }
-    Column(modifier.background(MaterialTheme.colorScheme.surface)) {
+    Column(modifier.background(wb.tabs)) {
         LazyRow(state = listState) {
             items(visible.size) { i ->
                 val s = visible[i]
                 val isSelected = s.id == selected
                 // Intrinsic width so the selected underline spans the tab inside the unbounded LazyRow.
-                Column(Modifier.width(IntrinsicSize.Max)) {
+                // Web .wb-tab: 2px --wb-blue top rule and --wb-bg fill when active, 1px divider on the right.
+                Row(Modifier.height(IntrinsicSize.Min)) {
+                Column(Modifier.width(IntrinsicSize.Max).background(if (isSelected) wb.bg else wb.tabs)) {
+                    Box(Modifier.fillMaxWidth().height(2.dp).background(if (isSelected) wb.blue else Color.Transparent))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
-                            .height(48.dp)
+                            .height(38.dp)
                             .clickable { onSelect(s.id) }
-                            .padding(start = 12.dp)
+                            .padding(start = 10.dp)
                             .semantics {
                                 setTabSelected(isSelected)
                                 role = Role.Tab
@@ -106,36 +112,27 @@ fun OpenSessionTabs(
                             modifier = Modifier
                                 .padding(start = 8.dp)
                                 .widthIn(max = 220.dp),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isSelected) wb.text else wb.muted,
                         )
                         IconButton(
                             onClick = { onClose(s.id) },
-                            modifier = Modifier.size(40.dp),
+                            modifier = Modifier.size(36.dp),
                         ) {
                             Icon(
                                 Icons.Outlined.Close,
                                 contentDescription = "Close tab ${s.title}",
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(15.dp),
+                                tint = wb.muted,
                             )
                         }
                     }
-                    if (isSelected) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(2.dp)
-                                .background(MaterialTheme.colorScheme.primary)
-                        )
-                    }
+                }
+                Box(Modifier.width(1.dp).fillMaxHeight().background(wb.line))
                 }
             }
         }
-        HorizontalDivider(thickness = 1.dp)
+        HorizontalDivider(thickness = 1.dp, color = wb.line)
     }
 }
 
@@ -146,18 +143,20 @@ fun WorkspaceStatusBar(
     working: Int,
     modifier: Modifier = Modifier,
 ) {
+    val lineColor = wb.line
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .background(wb.status)
+            .drawBehind { drawRect(lineColor, size = androidx.compose.ui.geometry.Size(size.width, 1.dp.toPx())) }
             .height(24.dp)
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            .padding(horizontal = 12.dp)
+            .padding(horizontal = 10.dp)
             .semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         val style = MaterialTheme.typography.labelSmall
-        val color = MaterialTheme.colorScheme.onSurfaceVariant
+        val color = wb.muted
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -166,7 +165,7 @@ fun WorkspaceStatusBar(
             Text(
                 if (connected) "Connected" else "Reconnecting…",
                 style = style,
-                color = color,
+                color = if (connected) wb.green else wb.amber,
             )
         }
         if (host.isNotBlank()) {
@@ -197,44 +196,44 @@ fun ProjectHeader(
         .map { dotTone(it) }
         .minByOrNull { urgency.getValue(it) }
         ?: DotTone.IDLE
+    // Web .wb-project row: chevron, folder, name, count on the sidebar panel colour.
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .heightIn(min = 40.dp)
+            .background(wb.panel)
             .clickable(onClick = onToggle)
             .semantics {
                 contentDescription =
                     (if (collapsed) "Expand project " else "Collapse project ") + group.name
                 stateDescription = if (collapsed) "Collapsed" else "Expanded"
             }
-            .padding(horizontal = 16.dp),
+            .padding(start = 10.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             if (collapsed) Icons.Outlined.ChevronRight else Icons.Outlined.ExpandMore,
             contentDescription = null,
+            modifier = Modifier.size(18.dp),
+            tint = wb.muted,
         )
-        StatusDot(tone, Modifier.padding(start = 4.dp))
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = 8.dp),
-        ) {
-            Text(
-                group.name,
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                group.host + " · " + group.cwd,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Text("${group.sessions.size}", style = MaterialTheme.typography.labelMedium)
+        Icon(Icons.Outlined.Folder, null, Modifier.padding(start = 4.dp).size(16.dp), tint = wb.muted)
+        Text(
+            group.name,
+            style = MaterialTheme.typography.bodyMedium,
+            color = wb.text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 8.dp).weight(1f, fill = false),
+        )
+        StatusDot(tone, Modifier.padding(start = 8.dp))
+        Text(
+            group.host,
+            style = MaterialTheme.typography.labelSmall,
+            color = wb.subtle,
+            maxLines = 1,
+            modifier = Modifier.padding(start = 8.dp).weight(1f),
+        )
+        Text("${group.sessions.size}", style = MaterialTheme.typography.labelSmall, color = wb.muted)
     }
 }

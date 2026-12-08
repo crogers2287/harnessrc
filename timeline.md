@@ -87,6 +87,18 @@ so density comes from layout. Later phases: phone bottom bar, tablet rail, launc
 - Rollback: `ln -sfn ~/.local/share/relay/releases/711468a ~/.local/share/relay/current.next && mv -Tf ~/.local/share/relay/current.next ~/.local/share/relay/current && cp ~/.config/relay/config.json.bak-20261207-225211 ~/.config/relay/config.json && systemctl --user restart relay.service` (migration 015 table is harmless to 711468a).
 - Known gaps: live preview needs a separate approved HTTPS origin (none configured); no GoDex session exists on fred (switching verified pegfall↔agentivr); mobile composer wraps to two rows when a model name is shown.
 
+### REQ-007 — Android app looks like the web Workbench — 2026-12-08
+
+**Request:** "works great, but i need it to look and feel like the new webapp as well" (after installing 0.1.43).
+
+**Resolution:** Android 0.1.44 adopts the web `--wb-*` tokens (Theme.kt), flat 3px shapes, the web top bar,
+tabs, session header, Projects-style drawer, ruled user messages and the bordered composer with a blue Send.
+Accent picker removed; system bar icons follow the app theme; first-run Connect contrast fixed.
+
+**Verification:** emulator screenshots (dark + light) of chat, drawer, palette, Workbench sheet, terminal,
+New session, details, settings; `testDebugUnitTest` 53/53; `lintDebug` clean; signed release 0.1.44
+(versionCode 45) sha256 aa6a7a2c8b73ea201bab70c53189610fa30bae00f15ddf40ae16b0bc4405f047.
+
 ### REQ-006 — Image gallery, paste, panels, and Workbench in the Android app — 2026-12-08
 **Request:** "fix the image display and turn it into more of a gallery … slide through prior images … pinch to zoom … create a full plan of spec, validators … give them to a 1 million context Qwen 4 endpoint on Randy … build it into [the Android app] … look and function like what we just built"; later "we also cant see the chat if the terminal is open, these windows should be collapsable … drag to rearrange", "we dont need the moving panels on mobile mode, just desktop", "please continue until the android apk is complete".
 **Status:** ✅ DONE (APK 0.1.43 built; physical-phone check pending)

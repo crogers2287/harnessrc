@@ -72,7 +72,7 @@ fun MediaCard(vm: RelayModel, path: String, name: String, description: String, i
     Column(
         Modifier.fillMaxWidth()
             .padding(vertical = 8.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(4.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
     ) {
         if (mediaType(name) in listOf("video", "audio")) {
@@ -131,7 +131,7 @@ fun QuestionCard(vm: RelayModel, request: JSONObject) {
         vm.operation("/api/interactions/$id/respond", json("response" to value))
     }
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(4.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         color = MaterialTheme.colorScheme.surface,
     ) {
@@ -161,7 +161,7 @@ fun QuestionCard(vm: RelayModel, request: JSONObject) {
                         val label = option.str("label")
                         Row(
                             Modifier.fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(4.dp))
                                 .clickable(enabled = active && !vm.working) {
                                     choices[qid] =
                                         if (dsh && q.optBoolean("multiSelect")) {
@@ -201,7 +201,7 @@ fun QuestionCard(vm: RelayModel, request: JSONObject) {
                         },
                         modifier = Modifier.fillMaxWidth(),
                         enabled = active && !vm.working,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(4.dp),
                     )
                 }
                 Button(
@@ -474,24 +474,6 @@ fun SettingsScreen(vm: RelayModel, back: () -> Unit) {
         }
         Text("Conversation preview", style = MaterialTheme.typography.labelLarge)
         Text("Your agent’s replies use this text size and spacing.", style = MaterialTheme.typography.bodyLarge)
-        Text("Color theme", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        listOf("teal" to "Relay teal", "blue" to "Ocean blue", "violet" to "Soft violet", "amber" to "Warm amber").forEach { (key, label) ->
-            val swatch = when (key) {
-                "blue" -> Color(0xFF1759A6)
-                "violet" -> Color(0xFF6542A6)
-                "amber" -> Color(0xFF8A4F00)
-                else -> Color(0xFF246B60)
-            }
-            OutlinedButton(
-                onClick = { vm.updateAccentTheme(key) },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                border = if (vm.accentTheme == key) androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
-            ) {
-                Box(Modifier.size(18.dp).clip(RoundedCornerShape(50)).background(swatch))
-                Text(label, Modifier.weight(1f).padding(start = 12.dp))
-                if (vm.accentTheme == key) Icon(Icons.Outlined.Check, "Selected")
-            }
-        }
         HorizontalDivider()
         Text("Voice input", style = MaterialTheme.typography.titleMedium)
         Text(
@@ -692,7 +674,7 @@ fun ChoiceField(
         OutlinedButton(
             onClick = { expanded = true },
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(4.dp),
         ) {
             Text(
                 options.find { it.str("id") == selected }?.str("name")
@@ -835,7 +817,7 @@ fun QueueScreen(vm: RelayModel, back: () -> Unit) {
                 Text("No queued tasks yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
             vm.tasks.forEach { task ->
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(4.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
                 ) {
                     Column(

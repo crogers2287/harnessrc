@@ -1,6 +1,12 @@
 package pro.skinnyc.relay
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -50,18 +56,43 @@ fun AgentConversationNavigation(vm: RelayModel, selected: String, activity: Bool
         }
     }
     if (showBar) Column {
-        TextButton(onClick = { search = ""; picker = true }, modifier = Modifier.fillMaxWidth()) {
-            Icon(if (selected.isBlank()) Icons.Outlined.ChatBubbleOutline else Icons.Outlined.AccountTree, null)
-            Spacer(Modifier.width(8.dp))
-            Text(agents.find { it.str("id") == selected }?.str("name") ?: if (selected.isBlank()) "Main conversation" else "Sub-agent conversation", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${agents.size} agents", style = MaterialTheme.typography.labelSmall)
-            Icon(Icons.Outlined.ExpandMore, "Choose conversation")
+        // Web session header controls: conversation picker, then a compact Chat | Activity switch.
+        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(
+                onClick = { search = ""; picker = true },
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.textButtonColors(contentColor = wb.muted),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+            ) {
+                Icon(if (selected.isBlank()) Icons.Outlined.ChatBubbleOutline else Icons.Outlined.AccountTree, null, Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    agents.find { it.str("id") == selected }?.str("name") ?: if (selected.isBlank()) "Main conversation" else "Sub-agent conversation",
+                    Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = wb.text,
+                )
+                Text("${agents.size} agents", style = MaterialTheme.typography.bodySmall)
+                Icon(Icons.Outlined.ExpandMore, "Choose conversation", Modifier.size(16.dp))
+            }
+            listOf(false to "Chat", true to "Activity").forEach { (value, label) ->
+                val on = activity == value
+                Text(
+                    label,
+                    Modifier.padding(start = 4.dp)
+                        .clip(WorkbenchShape)
+                        .background(if (on) wb.field else Color.Transparent)
+                        .selectable(selected = on, role = Role.Tab, onClick = { tab(value) })
+                        .heightIn(min = 32.dp)
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (on) wb.text else wb.muted,
+                )
+            }
         }
-        TabRow(selectedTabIndex = if (activity) 1 else 0) {
-            Tab(selected = !activity, onClick = { tab(false) }, text = { Text("Chat") })
-            Tab(selected = activity, onClick = { tab(true) }, text = { Text("Activity") })
-        }
-        HorizontalDivider()
+        HorizontalDivider(color = wb.line)
     }
     if (picker) ModalBottomSheet(onDismissRequest = { picker = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {

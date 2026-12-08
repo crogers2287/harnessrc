@@ -59,11 +59,11 @@ fun ComposerStatus(vm: RelayModel) {
         "${counter(usage, key)}${if (usage?.has("contextWindow") == true) " / ${counter(usage, "contextWindow")}" else ""} tokens"
     } else "Tokens: not reported"
     LazyRow(Modifier.fillMaxWidth().semantics { contentDescription = "Native session settings" }, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        item { TextButton(onClick = { panel = "usage" }, modifier = Modifier.heightIn(min = 48.dp)) { Text(usageText, style = MaterialTheme.typography.labelMedium) } }
-        item { TextButton(onClick = { panel = "model" }, modifier = Modifier.heightIn(min = 48.dp).widthIn(max = 240.dp)) { Text("Model: ${current?.str("model")?.ifBlank { session.model } ?: session.model}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium) } }
-        item { TextButton(onClick = { panel = "thinking" }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Think: ${current?.str("reasoningEffort")?.ifBlank { "Default" } ?: "Not exposed"}", style = MaterialTheme.typography.labelMedium) } }
-        item { TextButton(onClick = { panel = "permissions" }, modifier = Modifier.heightIn(min = 48.dp)) { Text(permissions?.str("currentName")?.ifBlank { permissions?.str("current") ?: "" }?.ifBlank { "Permissions: not exposed" } ?: "Permissions: not exposed", style = MaterialTheme.typography.labelMedium) } }
-        if (mode?.optBoolean("supported") == true) item { TextButton(onClick = { panel = "mode" }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Mode: ${mode?.str("currentName")?.ifBlank { mode?.str("current") ?: "" }}", style = MaterialTheme.typography.labelMedium) } }
+        item { TextButton(colors = ButtonDefaults.textButtonColors(contentColor = wb.muted), onClick = { panel = "usage" }, modifier = Modifier.heightIn(min = 40.dp)) { Text(usageText, style = MaterialTheme.typography.bodySmall) } }
+        item { TextButton(colors = ButtonDefaults.textButtonColors(contentColor = wb.muted), onClick = { panel = "model" }, modifier = Modifier.heightIn(min = 40.dp).widthIn(max = 240.dp)) { Text("Model: ${current?.str("model")?.ifBlank { session.model } ?: session.model}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall) } }
+        item { TextButton(colors = ButtonDefaults.textButtonColors(contentColor = wb.muted), onClick = { panel = "thinking" }, modifier = Modifier.heightIn(min = 40.dp)) { Text("Think: ${current?.str("reasoningEffort")?.ifBlank { "Default" } ?: "Not exposed"}", style = MaterialTheme.typography.bodySmall) } }
+        item { TextButton(colors = ButtonDefaults.textButtonColors(contentColor = wb.muted), onClick = { panel = "permissions" }, modifier = Modifier.heightIn(min = 40.dp)) { Text(permissions?.str("currentName")?.ifBlank { permissions?.str("current") ?: "" }?.ifBlank { "Permissions: not exposed" } ?: "Permissions: not exposed", style = MaterialTheme.typography.bodySmall) } }
+        if (mode?.optBoolean("supported") == true) item { TextButton(colors = ButtonDefaults.textButtonColors(contentColor = wb.muted), onClick = { panel = "mode" }, modifier = Modifier.heightIn(min = 40.dp)) { Text("Mode: ${mode?.str("currentName")?.ifBlank { mode?.str("current") ?: "" }}", style = MaterialTheme.typography.bodySmall) } }
     }
     if (panel.isNotBlank()) ModalBottomSheet(onDismissRequest = { panel = "" }) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).navigationBarsPadding().imePadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -81,7 +81,7 @@ fun ComposerStatus(vm: RelayModel) {
                     }
                 else -> NativePolicyControls(vm, session, panel, if (panel == "mode") mode else permissions) { revision++; vm.reload() }
             }
-            TextButton(onClick = { panel = "" }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Close session settings") }
+            TextButton(colors = ButtonDefaults.textButtonColors(contentColor = wb.muted), onClick = { panel = "" }, modifier = Modifier.heightIn(min = 40.dp)) { Text("Close session settings") }
             Spacer(Modifier.height(16.dp))
         }
     }
@@ -117,7 +117,7 @@ private fun NativeModelControls(vm: RelayModel, session: Session, catalog: JSONO
             } catch (e: Exception) { if (e is CancellationException) throw e; notice = e.message ?: "Could not change model" }
             finally { busy = false }
         }
-    }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (busy) "Applying…" else "Apply model settings") }
+    }, modifier = Modifier.heightIn(min = 40.dp)) { Text(if (busy) "Applying…" else "Apply model settings") }
     if (notice.isNotBlank()) Text(notice)
 }
 
@@ -143,7 +143,7 @@ private fun NativePolicyControls(vm: RelayModel, session: Session, kind: String,
                 } catch (e: Exception) { if (e is CancellationException) throw e; notice = e.message ?: "Could not change settings" }
                 finally { busy = false }
             }
-        }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (busy) "Applying…" else "Apply settings") }
+        }, modifier = Modifier.heightIn(min = 40.dp)) { Text(if (busy) "Applying…" else "Apply settings") }
     }
     if (notice.isNotBlank()) Text(notice)
 }

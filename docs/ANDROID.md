@@ -1,5 +1,24 @@
 # Relay for Android
 
+## 0.1.44: Workbench look (2026-12-08)
+
+The app now uses the web Workbench's design tokens (`--wb-*` in `apps/web/src/workbench.css`,
+mirrored in `Theme.kt` as `WorkbenchDark`, `WorkbenchAmoled` and `WorkbenchLight`):
+
+- Charcoal surfaces, blue accent, 3px corners and denser type; buttons are rectangles, not pills.
+- Top bar: sidebar toggle, "Relay", a "Find a session or action" field (command palette), Terminal and a Workbench button.
+- Tabs: 2px blue top rule on the active tab. Session header with project / host / harness and status.
+- Drawer is the web's Projects sidebar: filter field, folder rows, flat session rows, and footer rows
+  for Needs attention (filters the list), Workspace cleanup, saved sessions, Relay helper and Settings.
+- User messages are full-width blocks with a left rule; the composer is a bordered box with a blue Send button.
+- The accent colour setting was removed (the web has one accent). System bar icons now follow the in-app theme.
+- Fixed: first-run Connect screen headings were dark on dark.
+
+Verified on the emulator (debug build, fixture gateway) in dark and light: chat, drawer, palette,
+Workbench sheet, terminal panel, New session, Session details, Settings. The signed release build was
+checked on the first-run screen only (it accepts HTTPS gateways, the fixture is HTTP). Unit tests 53/53,
+lint clean. Not checked: a physical phone, tablets, AMOLED mode.
+
 ## 0.1.43: Workbench on Android (2026-12-08)
 
 The native app gains the web Workbench's features while keeping its Material 3 look:
