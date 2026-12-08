@@ -1,0 +1,72 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { fixture } from './helpers.ts';
+import { relativeParts } from '../../../apps/gateway/src/workbench-files.ts';
+import { terminalContext,terminalContextKey } from '../../protocol/src/terminal-context.ts';
+
+test('project paths reject traversal, absolute paths, empty segments and backslashes',()=>{
+  assert.deepEqual(relativeParts('src/components/App.tsx'),['src','components','App.tsx']);
+  assert.deepEqual(relativeParts(''),[]);
+  for(const input of ['../secret','src/../secret','/etc/passwd','src//file','src/./file','src\\file','bad\0name'])
+    assert.throws(()=>relativeParts(input));
+});
+test('shell and project filesystem are disabled unless the host explicitly opts in',async()=>{
+  const f=await fixture({startRuntime:false});
+  try{
+    const context=terminalContext(f.session);
+    const key=context?terminalContextKey(context):'';
+    const base='/api/sessions/'+f.session.id;
+    const status=await f.gateway.app.inject({url:base+'/workbench-terminal',headers:f.headers});
+    assert.equal(status.json().available,false);
+    assert.notEqual((await f.gateway.app.inject({method:'POST',url:base+'/workbench-terminal',headers:f.headers,payload:{key}})).statusCode,200);
+    assert.notEqual((await f.gateway.app.inject({url:base+'/workbench-files?'+new URLSearchParams({relative:'',context:key}),headers:f.headers})).statusCode,200);
+    assert.equal(f.gateway.store.db.prepare('SELECT count(*) AS n FROM workbench_shells').get()?.n,0);
+  }finally{await f.close();}
+});
+test('published HTML preview requires session access and returns an opaque, network-denied sandbox',async()=>{
+  const f=await fixture({startRuntime:false});
+  try{
+    const {app,store}=f.gateway;
+    const base='/api/sessions/'+f.session.id;
+    const query=new URLSearchParams({requestId:randomUUID(),generation:f.session.generation,name:'demo.html',mime:'text/html',title:'Demo'});
+    const html='<html><body><button onclick="this.textContent=1">test</button></body></html>';
+    const publish=await app.inject({method:'POST',url:base+'/artifacts?'+query,headers:{...f.headers,'content-type':'application/octet-stream'},payload:Buffer.from(html)});
+    assert.equal(publish.statusCode,200,publish.body);
+    const file=publish.json().event.data.attachments[0].id;
+    const route=base+'/workbench-html/'+file;
+    const denied=await app.inject(route);
+    assert.equal(denied.statusCode,401);
+    const result=await app.inject({url:route,headers:f.headers});
+    assert.equal(result.statusCode,200,result.body);
+    assert.match(String(result.headers['content-security-policy']),/sandbox allow-scripts;/);
+    assert.match(String(result.headers['content-security-policy']),/connect-src 'none'/);
+    assert.doesNotMatch(String(result.headers['content-security-policy']),/allow-same-origin/);
+    assert.match(result.body,/onclick/);
+    const attachments=await app.inject({url:base+'/workbench-artifacts',headers:f.headers});
+    assert.equal(attachments.statusCode,200);
+    assert.ok(attachments.json().events.some((e:{kind:string})=>e.kind==='artifact.created'));
+    const other=randomUUID();
+    store.saveSession({...f.session,id:other,nativeSessionId:'other'});
+    assert.equal((await app.inject({url:'/api/sessions/'+other+'/workbench-html/'+file,headers:f.headers})).statusCode,404);
+  }finally{await f.close();}
+});
+test('workspace cleanup archives only reviewed ended sessions and protects open or shell-bound work',async()=>{
+  const f=await fixture({startRuntime:false});
+  try{
+    const {store,app}=f.gateway;
+    const stale=(id:string)=>({...f.session,id,nativeSessionId:id,status:'ended' as const,connected:false,lastActivity:new Date(Date.now()-40*86400000).toISOString()});
+    const eligible='stale-eligible',open='stale-open',shell='stale-shell';
+    for(const id of [eligible,open,shell])store.saveSession(stale(id));
+    const context=terminalContext(stale(shell));
+    assert.ok(context);
+    store.db.prepare("INSERT INTO workbench_shells(key,label,state) VALUES(?,?,'ready')").run(terminalContextKey(context),'test');
+    const response=await app.inject({method:'POST',url:'/api/workbench/archive',headers:f.headers,payload:{ids:[eligible,open,shell,f.session.id],protectedIds:[open]}});
+    assert.equal(response.statusCode,200,response.body);
+    assert.deepEqual(response.json().results.map((r:{archived:boolean})=>r.archived),[true,false,false,false]);
+    assert.equal(store.db.prepare('SELECT archived FROM session_preferences WHERE session_id=?').get(eligible)?.archived,1);
+    assert.ok(store.session(eligible));
+    const restore=await app.inject({method:'PATCH',url:'/api/sessions/'+eligible+'/preferences',headers:f.headers,payload:{archived:false}});
+    assert.equal(restore.statusCode,200);
+  }finally{await f.close();}
+});
