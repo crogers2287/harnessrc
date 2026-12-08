@@ -87,7 +87,11 @@ export function HelperDrawer({
       return;
     }
     const previous = document.activeElement as HTMLElement | null;
-    panel.current?.showModal();
+    const dialog = panel.current;
+    if (dialog && !dialog.open) {
+      if (matchMedia('(min-width: 768px)').matches) dialog.show();
+      else dialog.showModal();
+    }
     return () => previous?.focus({ preventScroll: true });
   }, [open]);
   useEffect(() => {
