@@ -75,3 +75,6 @@ so density comes from layout. Later phases: phone bottom bar, tablet rail, launc
 - Zcode CI failure: fake binary shebang `#!/usr/bin/node` missing on runners → `#!/usr/bin/env node` (3f7fa92). 245/245 unit on Node 22 and 24.
 - Herdr 0.9.5 `terminal session control` protocol verified live; shell persists after `terminal.release`.
 - E2E regressions fixed: compact controls limited to `(min-width:1024px) and (pointer:fine)`; mobile drawer nav wraps; HTML artifact test asserts sandboxed iframe + View source.
+- Live A→B→A on isolated staging gateway (DB copy, :4095, real Herdr): pegfall shell pid 1300782 and agentivr shell pid 1307637 stayed separate; `sleep 900` survived switching; restored A screen showed MARK-A with no B text; hide/reopen kept the screen; neither agent pane received input. Staging stopped and its two `relay-shell-*` tabs closed.
+- Terminal no longer covers the composer: main pane reserves the overlay's measured height; short phones cap it (c9106e8). Matrix 1440/1024/768/430/390/320 × light/dark: no overlap, no overflow, no page errors.
+- 2026-12-07 22:05 HARD STEER (steer.md, 27fb28e merged): legacy shell rejected; port the approved prototype (docs/design-reference/) into a dedicated WorkbenchShell with visual parity at 1440×900 and 390×844. Deploy is blocked until build, browser tests and the side-by-side comparison pass.
