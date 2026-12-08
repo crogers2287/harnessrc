@@ -2,6 +2,7 @@ import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createRelayMcp } from '../../mcp/src/server.ts';
 import { RelayClient } from '../../mcp/src/client.ts';
+import { registerWorkbenchTerminals } from './workbench-terminal.ts';
 import { dshTerminalOutput } from './dsh-terminal.ts';
 import { taskInputSchema } from '@harnessrc/protocol';
 import { SessionCommands } from './commands.ts';
@@ -122,7 +123,7 @@ export async function createGateway(
     ];
     if (req.headers.origin && !origins.includes(req.headers.origin))
       return reply.code(403).send({ error: 'Origin not allowed' });
-    if (url === '/ws' && !origins.includes(req.headers.origin ?? ''))
+    if ((url === '/ws' || url.endsWith('/workbench-terminal/stream')) && !origins.includes(req.headers.origin ?? ''))
       return reply.code(403).send({ error: 'WebSocket origin required' });
     if (config.tailnet && req.headers.origin && origins.includes(req.headers.origin)) {
       reply
@@ -200,6 +201,7 @@ export async function createGateway(
         statusCode: 409,
       });
   };
+  registerWorkbenchTerminals(app, store, runtime, auth, config);
   app.get('/api/voice', async () => ({ enabled: voice.enabled, maxSeconds: 180 }));
   app.post(
     '/api/sessions/:id/dictation',
