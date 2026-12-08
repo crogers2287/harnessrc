@@ -1,3 +1,4 @@
+import { WorkspaceTabs, useWorkspaceTabs } from './WorkspaceTabs.tsx';
 import { conversationItems } from './conversation-items.ts';
 import { ProviderSwap } from './ProviderSwap.tsx';
 import { ReadingPreferences, usePreferences, feedback } from './preferences.tsx';
@@ -146,6 +147,8 @@ function Mark({ text, event, plain = false }: { text: string; event?: Event; pla
 export function App() {
   const query = useQueryClient();
   const [route, setRoute] = useState(getRoute);
+  const workspaceTabs = useWorkspaceTabs(route.session);
+  const [collapsedGroups, setCollapsedGroups] = useState<string[]>([]);
   const [connection, setConnection] = useState<'connected' | 'reconnecting'>('reconnecting');
   const [filters, setFilters] = useState<FilterState>(() => {
     try {
@@ -385,7 +388,7 @@ export function App() {
     (s) => !s.parentSessionId || !matching.some((parent) => parent.id === s.parentSessionId),
   );
   return (
-    <div className={`app dsh-layout-preview ${route.session || route.view ? 'has-detail' : ''}`}>
+    <div className={`app dsh-layout-preview relay-workbench ${route.session || route.view ? 'has-detail' : ''}`}>
       <SessionDrawer open={drawerOpen} close={closeDrawer}>
         <header className="brand">
           <div className="brand-mark">
@@ -439,13 +442,19 @@ export function App() {
           {(groupByDir ? groupByCwd(shown) : [{ cwd: undefined, sessions: shown }]).map((group) => (
             <Fragment key={group.cwd ?? ''}>
               {group.cwd !== undefined && (
-                <h3 className="session-group" title={group.cwd || undefined}>
+                <button type="button" className="session-group workbench-project" title={group.cwd || undefined}
+                  aria-expanded={!collapsedGroups.includes(group.cwd)}
+                  onClick={() => {
+                    const cwd = group.cwd!;
+                    setCollapsedGroups((old) => old.includes(cwd) ? old.filter((id) => id !== cwd) : [...old, cwd]);
+                  }}>
+                  <span aria-hidden="true">{collapsedGroups.includes(group.cwd) ? "▸" : "▾"}</span>
                   <span>{group.cwd.split('/').filter(Boolean).at(-1) ?? 'No directory'}</span>
                   <code>{group.cwd}</code>
                   <span className="count">{group.sessions.length}</span>
-                </h3>
+                </button>
               )}
-              {group.sessions.map((s) => {
+              {(group.cwd !== undefined && collapsedGroups.includes(group.cwd) ? [] : group.sessions).map((s) => {
                 const recent = sessionRecency(s, lastOpened);
                 return (
                   <SessionRow
@@ -542,6 +551,19 @@ export function App() {
         </nav>
       </SessionDrawer>
       <main className="main-pane" inert={(drawerOpen && mobile) || helperOpen}>
+        {!helperOpen && !route.view && selected && (
+          <WorkspaceTabs ids={workspaceTabs.ids} sessions={sessions} activeId={selected.id}
+            select={(id) => navigate({ session: id })}
+            close={(id) => {
+              const remaining = workspaceTabs.ids.filter((tab) => tab !== id);
+              workspaceTabs.setIds(remaining);
+              if (id === selected.id) {
+                const next = [...remaining].reverse().find((tab) => sessions.some((s) => s.id === tab));
+                if (next) navigate({ session: next });
+                else navigate({ view: "workspace-empty" });
+              }
+            }} />
+        )}
         {helperOpen ? null : route.view === 'new' ? (
           <NewSession
             sessions={sessions}
@@ -552,6 +574,8 @@ export function App() {
           <SettingsView admin={!!auth.data.device.admin} back={() => navigate({})} />
         ) : route.view === 'attention' ? (
           <Attention sessions={sessions} navigate={navigate} />
+        ) : route.view === "workspace-empty" ? (
+          <div className="welcome"><h2>No open conversations</h2><button className="primary" onClick={openDrawer}>Open sessions</button></div>
         ) : selected ? (
           <Conversation
             key={selected.id}
