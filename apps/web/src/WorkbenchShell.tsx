@@ -113,7 +113,12 @@ export function WorkbenchShell({
         </button>
         <span className="wb-spacer" />
         <div className="wb-topright">
-          <button type="button" className="wb-cleanup-top" title="Workspace cleanup" onClick={openCleanup}>
+          <button
+            type="button"
+            className="wb-cleanup-top"
+            title="Workspace cleanup"
+            onClick={openCleanup}
+          >
             <Archive size={14} aria-hidden="true" /> Cleanup
           </button>
           {terminal && (
@@ -145,9 +150,19 @@ export function WorkbenchShell({
         {explorer}
         <nav className="wb-rail" aria-label="Workbench areas">
           {railButton('projects', 'Projects', <Folder size={16} aria-hidden="true" />)}
-          {railButton('attention', 'Needs attention', <Bell size={16} aria-hidden="true" />, rail.attention)}
+          {railButton(
+            'attention',
+            'Needs attention',
+            <Bell size={16} aria-hidden="true" />,
+            rail.attention,
+          )}
           {railButton('files', 'Files', <FileText size={16} aria-hidden="true" />)}
-          {terminal && railButton('terminal', 'Project terminal', <SquareTerminal size={16} aria-hidden="true" />)}
+          {terminal &&
+            railButton(
+              'terminal',
+              'Project terminal',
+              <SquareTerminal size={16} aria-hidden="true" />,
+            )}
           <span className="wb-spacer" />
           {railButton('cleanup', 'Workspace cleanup', <Archive size={16} aria-hidden="true" />)}
           {railButton('settings', 'Settings', <Settings size={16} aria-hidden="true" />)}

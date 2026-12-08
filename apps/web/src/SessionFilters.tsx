@@ -62,69 +62,69 @@ export function SessionFilters({
             );
           })}
         </div>
-          <div className="session-filter-fields">
-            <label>
-              Status
-              <select
-                aria-label="Filter by status"
-                value={value.status}
-                onChange={(e) => update({ status: e.target.value })}
-              >
-                <option value="all">Any status</option>
-                <option value="working">Working</option>
-                <option value="attention">Needs input</option>
-                <option value="idle">Idle</option>
-                <option value="done">Done</option>
-                <option value="offline">Offline</option>
-              </select>
-            </label>
-            <label>
-              Host
-              <select
-                aria-label="Filter by host"
-                value={value.host}
-                onChange={(e) => update({ host: e.target.value })}
-              >
-                <option value="all">All hosts</option>
-                {[...new Set(scoped.map((s) => s.hostId))].sort().map((h) => (
-                  <option key={h}>{h}</option>
+        <div className="session-filter-fields">
+          <label>
+            Status
+            <select
+              aria-label="Filter by status"
+              value={value.status}
+              onChange={(e) => update({ status: e.target.value })}
+            >
+              <option value="all">Any status</option>
+              <option value="working">Working</option>
+              <option value="attention">Needs input</option>
+              <option value="idle">Idle</option>
+              <option value="done">Done</option>
+              <option value="offline">Offline</option>
+            </select>
+          </label>
+          <label>
+            Host
+            <select
+              aria-label="Filter by host"
+              value={value.host}
+              onChange={(e) => update({ host: e.target.value })}
+            >
+              <option value="all">All hosts</option>
+              {[...new Set(scoped.map((s) => s.hostId))].sort().map((h) => (
+                <option key={h}>{h}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Directory
+            <select
+              aria-label="Filter by directory"
+              value={value.cwd}
+              onChange={(e) => update({ cwd: e.target.value })}
+            >
+              <option value="all">All directories</option>
+              {[
+                ...new Set(
+                  filterSessions(sessions, {
+                    ...defaultFilters,
+                    scope: value.scope,
+                    agent: value.agent,
+                  })
+                    .map((s) => s.cwd)
+                    .filter(Boolean),
+                ),
+              ]
+                .sort()
+                .map((c) => (
+                  <option key={c}>{c}</option>
                 ))}
-              </select>
-            </label>
-            <label>
-              Directory
-              <select
-                aria-label="Filter by directory"
-                value={value.cwd}
-                onChange={(e) => update({ cwd: e.target.value })}
-              >
-                <option value="all">All directories</option>
-                {[
-                  ...new Set(
-                    filterSessions(sessions, {
-                      ...defaultFilters,
-                      scope: value.scope,
-                      agent: value.agent,
-                    })
-                      .map((s) => s.cwd)
-                      .filter(Boolean),
-                  ),
-                ]
-                  .sort()
-                  .map((c) => (
-                    <option key={c}>{c}</option>
-                  ))}
-              </select>
-            </label>
-            <label className="group-toggle">
-              <input
-                type="checkbox"
-                checked={groupByDir}
-                onChange={(e) => onGroupByDir(e.target.checked)}
-              />
-              Group by directory
-            </label>
-          </div>
+            </select>
+          </label>
+          <label className="group-toggle">
+            <input
+              type="checkbox"
+              checked={groupByDir}
+              onChange={(e) => onGroupByDir(e.target.checked)}
+            />
+            Group by directory
+          </label>
+        </div>
       </details>
       <div className="filter-summary">
         <span role="status">
