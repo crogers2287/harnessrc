@@ -5,7 +5,6 @@ package pro.skinnyc.relay
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,22 +16,31 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
+
+val LocalGallery = staticCompositionLocalOf<((key: String, fallback: GalleryImage) -> Unit)?> { null }
+
+@Composable
+fun GalleryHost(vm: RelayModel, content: @Composable () -> Unit) {
+    val images = remember(vm.selected, vm.events) { galleryImages(vm.selected, vm.events) }
+    var open by remember { mutableStateOf<Pair<List<GalleryImage>, Int>?>(null) }
+    CompositionLocalProvider(LocalGallery provides { key, fallback ->
+        val i = images.indexOfFirst { it.key == key }
+        open = if (i >= 0) images to i else listOf(fallback) to 0
+    }) { content() }
+    open?.let { (list, start) -> GalleryViewer(vm, list, start) { open = null } }
+}
 
 @Composable
 fun Page(title: String, back: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
@@ -54,11 +62,11 @@ fun Page(title: String, back: () -> Unit, content: @Composable ColumnScope.() ->
 }
 
 @Composable
-fun MediaCard(vm: RelayModel, path: String, name: String, description: String, image: Boolean) {
+fun MediaCard(vm: RelayModel, path: String, name: String, description: String, image: Boolean, galleryKey: String? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var expanded by remember { mutableStateOf(false) }
-    var scale by remember { mutableFloatStateOf(1f) }
+    val gallery = LocalGallery.current
+    var single by remember { mutableStateOf<GalleryImage?>(null) }
     var failed by remember { mutableStateOf(false) }
     val saveFile = LocalFileSaver.current
     Column(
@@ -76,7 +84,8 @@ fun MediaCard(vm: RelayModel, path: String, name: String, description: String, i
                 contentDescription = description.ifBlank { name },
                 modifier =
                     Modifier.fillMaxWidth().heightIn(min = 100.dp, max = 340.dp).clickable {
-                        expanded = true
+                        val fallback = GalleryImage(galleryKey ?: path, path, name, description.ifBlank { name })
+                        if (gallery != null) gallery(fallback.key, fallback) else single = fallback
                     },
                 onError = { failed = true },
             )
@@ -100,42 +109,7 @@ fun MediaCard(vm: RelayModel, path: String, name: String, description: String, i
             ActionIcon(Icons.Outlined.Download, "Save $name") { saveFile(path, name) }
         }
     }
-    if (expanded)
-        Dialog(
-            onDismissRequest = {
-                expanded = false
-                scale = 1f
-            },
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-        ) {
-            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                Column(Modifier.safeDrawingPadding()) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        ActionIcon(Icons.Outlined.Close, "Close image") {
-                            expanded = false
-                            scale = 1f
-                        }
-                        ActionIcon(Icons.Outlined.Download, "Download image") { saveFile(path, name) }
-                    }
-                    Box(
-                        Modifier.weight(1f).fillMaxWidth().pointerInput(Unit) {
-                            detectTransformGestures { _, _, zoom, _ ->
-                                scale = (scale * zoom).coerceIn(1f, 5f)
-                            }
-                        },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        AsyncImage(
-                            model = vm.api.base + path,
-                            contentDescription = description,
-                            modifier =
-                                Modifier.fillMaxWidth()
-                                    .graphicsLayer(scaleX = scale, scaleY = scale),
-                        )
-                    }
-                }
-            }
-        }
+    if (single != null) GalleryViewer(vm, listOf(single!!), 0) { single = null }
 }
 
 @Composable

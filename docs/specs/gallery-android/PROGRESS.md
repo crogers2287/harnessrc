@@ -165,3 +165,10 @@ RESULT: PASS
 ```
 ## Reviewer: APPROVED P1 (759d528), 2026-12-08
 Validator re-run by reviewer: PASS. gallery-lazy.spec.ts 3/3 pass. Phone header single row verified on screenshot.
+
+## P2 — built as 4 narrow parallel tasks (2026-12-08)
+
+Tasks A (Gallery.kt model), B (GalleryViewer.kt), C (wiring in Screens.kt/RelayApp.kt), D (viewer gesture fixes), each ~2 min of builder time with fresh context.
+Reviewer fixes after emulator testing: crash on release while zoomed (unspecified centroid), filmstrip clipped under the navigation bar (dialog laid out taller than its visible frame).
+Emulator (API 35) against the e2e fixture via a test-only image proxy: open at tapped image (4 / 4), swipe both ways, double-tap zoom, pager locked while zoomed, Back closes, filmstrip jump (1 / 4 sketch.png), no crashes.
+Validator P2: PASS.

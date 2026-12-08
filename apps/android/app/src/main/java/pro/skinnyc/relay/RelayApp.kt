@@ -50,8 +50,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import io.noties.markwon.Markwon
 import io.noties.markwon.ext.strikethrough.StrikethroughPlugin
 import io.noties.markwon.ext.tables.TablePlugin
@@ -533,6 +531,7 @@ fun ErrorNotice(text: String, onDismiss: () -> Unit) {
 
 @Composable
 fun Chat(vm: RelayModel, modifier: Modifier, activityOnly: Boolean = false) {
+    GalleryHost(vm) {
     val rows = remember(vm.events, activityOnly) { conversationRows(vm.events).filter { !activityOnly || isGroupedActivity(it) } }
     val groups = remember(rows, vm.activityDetail, activityOnly) {
         if (activityOnly) groupConversationActivity(rows) else when (vm.activityDetail) {
@@ -696,6 +695,7 @@ fun Chat(vm: RelayModel, modifier: Modifier, activityOnly: Boolean = false) {
                 Icon(Icons.Outlined.ArrowDownward, "Latest messages")
             }
     }
+    }
 }
 
 @Composable
@@ -803,6 +803,7 @@ fun Message(vm: RelayModel, event: ChatEvent) {
                     item.str("description"),
                     Regex("\\.(png|jpe?g|webp|gif|avif)$", RegexOption.IGNORE_CASE)
                         .containsMatchIn(item.str("path")),
+                    galleryKey = "native:${event.id}:$index",
                 )
             }
             val attached = event.body.optJSONArray("attachments") ?: JSONArray()
@@ -817,6 +818,7 @@ fun Message(vm: RelayModel, event: ChatEvent) {
                         obj?.str("name") ?: "Attachment",
                         "",
                         obj?.str("mime")?.startsWith("image/") == true,
+                        galleryKey = "attachment:$id",
                     )
             }
         }
@@ -877,7 +879,7 @@ fun ToolMediaStrip(vm: RelayModel, events: List<ChatEvent>) {
         .mapNotNull { e -> conversationFiles(e.kind, e.body).firstOrNull()?.let { e to it.str("path") } }
         .takeLast(12)
     if (items.isEmpty()) return
-    var open by remember { mutableStateOf<Pair<ChatEvent, String>?>(null) }
+    val gallery = LocalGallery.current
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -888,7 +890,10 @@ fun ToolMediaStrip(vm: RelayModel, events: List<ChatEvent>) {
                 Modifier.size(112.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable(onClickLabel = "Open $name") { open = event to path },
+                    .clickable(onClickLabel = "Open $name") {
+                        val key = "native:${event.id}:0"
+                        gallery?.invoke(key, GalleryImage(key, "/api/sessions/${vm.selected}/media/${event.id}/0", name, name))
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 if (mediaType(path) == "image")
@@ -899,13 +904,6 @@ fun ToolMediaStrip(vm: RelayModel, events: List<ChatEvent>) {
                         modifier = Modifier.fillMaxSize(),
                     )
                 else Icon(Icons.Outlined.PlayArrow, "Play $name", Modifier.size(40.dp))
-            }
-        }
-    }
-    open?.let { (event, path) ->
-        Dialog(onDismissRequest = { open = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Box(Modifier.fillMaxWidth().padding(12.dp)) {
-                MediaCard(vm, "/api/sessions/${vm.selected}/media/${event.id}/0", path.substringAfterLast('/'), "", mediaType(path) == "image")
             }
         }
     }
