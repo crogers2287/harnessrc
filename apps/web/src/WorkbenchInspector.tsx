@@ -2,9 +2,10 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@harnessrc/client-sdk';
 import { type SessionView, type Event } from '@harnessrc/protocol';
+import { WorkbenchFiles } from './WorkbenchFiles.tsx';
 import { X, ExternalLink, RefreshCw } from 'lucide-react';
 
-export type WorkbenchTab = 'preview' | 'artifacts' | 'plan' | 'queue' | 'agents';
+export type WorkbenchTab = 'preview' | 'artifacts' | 'files' | 'plan' | 'queue' | 'agents';
 export function WorkbenchInspector({ session, tab, setTab, mode, setMode, close, renderEvent, plan, queue, agents }: {
   session: SessionView; tab: WorkbenchTab; setTab: (tab: WorkbenchTab) => void;
   mode: 'dock' | 'overlay'; setMode: (mode: 'dock' | 'overlay') => void;
@@ -27,7 +28,7 @@ export function WorkbenchInspector({ session, tab, setTab, mode, setMode, close,
       onPointerUp={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);}} />
     <header className="workbench-inspector-header"><strong>Workbench</strong><button aria-pressed={mode==='dock'} onClick={()=>setMode('dock')}>Dock</button><button aria-pressed={mode==='overlay'} onClick={()=>setMode('overlay')}>Overlay</button><button aria-label="Close workbench" onClick={close}><X size={17}/></button></header>
     <nav aria-label="Workbench views" className="workbench-inspector-tabs">
-      {(['preview','artifacts','plan','queue','agents'] as const).map(t=><button type="button" key={t} aria-current={t===tab?'page':undefined} onClick={()=>setTab(t)}>{t[0].toUpperCase()+t.slice(1)}</button>)}
+      {(['preview','artifacts','files','plan','queue','agents'] as const).map(t=><button type="button" key={t} aria-current={t===tab?'page':undefined} onClick={()=>setTab(t)}>{t[0].toUpperCase()+t.slice(1)}</button>)}
     </nav>
     <div className="workbench-inspector-body">
       {tab==='preview'?<LivePreview sessionId={session.id}/>:tab==='artifacts'?<>
@@ -36,7 +37,7 @@ export function WorkbenchInspector({ session, tab, setTab, mode, setMode, close,
         {!items.length && artifacts.isSuccess && <p>No published artifacts or native files yet.</p>}
         {items.map(event=><div className="workbench-artifact-entry" key={event.id}>{renderEvent(event)}</div>)}
         {artifacts.data?.hasMore && <button className="secondary" onClick={()=>{setPrevious(items);setBefore(artifacts.data!.events.at(-1)!.sequence);}}>Earlier artifacts</button>}
-      </>:tab==='plan'?plan:tab==='queue'?queue:agents}
+      </>:tab==='files'?<WorkbenchFiles key={session.generation+':'+session.cwd} session={session}/>:tab==='plan'?plan:tab==='queue'?queue:agents}
     </div>
   </aside>;
 }
