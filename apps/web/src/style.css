@@ -4390,3 +4390,6 @@ body,
  .relay-workbench .workbench-inspector { position:absolute; inset:0 0 0 auto; z-index:31; width:min(100%,560px)!important; max-width:100%; }
  .relay-workbench .workbench-resize { display:none; }
 }
+
+.relay-workbench .workbench-terminal-resize { position:absolute; inset:-5px 0 auto; height:10px; cursor:row-resize; z-index:2; touch-action:none; }
+.relay-workbench .workbench-terminal-resize:hover,.relay-workbench .workbench-terminal-resize:focus-visible { background:#7195c8; opacity:.6; }
