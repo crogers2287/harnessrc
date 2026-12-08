@@ -518,6 +518,38 @@ export async function createGateway(
       req.device.admin ? c.host : { id: c.host.id, name: c.host.name, connected: c.host.connected },
     ),
   }));
+  // Cleanup is an explicit, reversible review operation. Only ended or saved
+  // native sessions are eligible; offline/unknown or live idle sessions stay visible.
+  app.post('/api/workbench/archive', async req => {
+    const { ids, protectedIds } = z.object({
+      ids: z.array(z.string().min(1).max(128)).min(1).max(100),
+      protectedIds: z.array(z.string().min(1).max(128)).max(1000).default([]),
+    }).strict().parse(req.body);
+    const protectedSet = new Set(protectedIds);
+    const cutoff = Date.now() - 30 * 86400000;
+    const results = store.transaction(() => [...new Set(ids)].map(id => {
+      const view = sessionViews(req.device, true).find(s => s.id === id);
+      const reject = (reason: string) => ({ id, archived: false, reason });
+      if (!view || !view.canManage) return reject('Session unavailable or not controllable');
+      if (protectedSet.has(id) || view.pinned || view.archived) return reject('Protected or already archived');
+      if (view.status === 'working' || view.status === 'blocked' || view.status === 'unknown' ||
+          (view.status !== 'ended' && view.presence !== 'saved') ||
+          (view.connected && view.status !== 'ended')) return reject('Native session not safely inactive');
+      const activity = Date.parse(view.lastActivity);
+      if (!Number.isFinite(activity) || activity > cutoff) return reject('Recent or unknown activity');
+      if (store.tasks(id).some(t => !['completed','failed','cancelled'].includes(t.status)) ||
+          store.interactions(id).some(i => ['pending','answered','responding','uncertain'].includes(i.status)) ||
+          store.db.prepare("SELECT 1 FROM message_receipts WHERE session_id=? AND status IN ('sending','uncertain')").get(id) ||
+          store.db.prepare("SELECT 1 FROM workbench_shells WHERE json_extract(key,'$[0]')=?").get(id))
+        return reject('Outstanding work, interaction, delivery or terminal');
+      store.db.prepare('INSERT OR IGNORE INTO session_preferences(session_id) VALUES(?)').run(id);
+      store.db.prepare('UPDATE session_preferences SET archived=1 WHERE session_id=?').run(id);
+      store.audit(req.device.id, 'workbench.archive', id, {});
+      return { id, archived: true, reason: 'Archived without terminating native session' };
+    }));
+    for (const result of results) if (result.archived) store.emit('change', result.id);
+    return { results };
+  });
   app.patch('/api/sessions/:id/preferences', async (req) => {
     const { id } = z.object({ id: z.string() }).parse(req.params);
     check(req, id, true);
