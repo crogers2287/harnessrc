@@ -173,10 +173,10 @@ export function AttachmentPicker({
       // Read only after this explicit tap; never inspect the clipboard on focus.
       const items = await navigator.clipboard.read();
       const images: File[] = [];
+      const seen: string[] = [];
       for (const item of items) {
-        const type = item.types.find((t) =>
-          ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(t),
-        );
+        seen.push(...item.types);
+        const type = item.types.find((t) => t.startsWith('image/'));
         if (!type) continue;
         const blob = await item.getType(type);
         images.push(
@@ -188,16 +188,19 @@ export function AttachmentPicker({
       if (!images.length) {
         setOpen(true);
         setPasteError(
-          'No image was shared by the clipboard. Copy a screenshot first, or choose Photos.',
+          `No image was shared by the clipboard (it offered: ${seen.join(', ') || 'nothing'}). Copy a screenshot first, or choose Photos.`,
         );
         return;
       }
       add(images);
       setOpen(false);
       container.current?.querySelector('button')?.focus();
-    } catch {
+    } catch (error) {
       setOpen(true);
-      setPasteError('Clipboard access was blocked. Allow paste in your browser, or choose Photos.');
+      const reason = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+      setPasteError(
+        `Clipboard access was blocked (${reason}). Allow paste for this site in Chrome's site settings, or choose Photos.`,
+      );
     } finally {
       pastingRef.current = false;
       setPasting(false);
@@ -405,7 +408,11 @@ export function SentAttachment({
       <FileActions
         name={file.name}
         load={() => downloadAttachment(sessionId, file.id)}
-        htmlUrl={artifact && /\.html?$/i.test(file.name) ? artifactPreviewUrl(sessionId,file.id) : undefined}
+        htmlUrl={
+          artifact && /\.html?$/i.test(file.name)
+            ? artifactPreviewUrl(sessionId, file.id)
+            : undefined
+        }
         onPreviewImage={isImage ? openGallery : undefined}
       />
       {mediaKind(file.name) === 'video' && (

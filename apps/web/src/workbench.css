@@ -2268,3 +2268,40 @@ body {
   object-fit: cover;
   border-radius: 3px;
 }
+/* Outgoing (queued / steering) messages render beside .wb-messages, not inside it, so they
+   need the Workbench user-message treatment here; the legacy light bubble was unreadable. */
+.wb .outgoing-message {
+  max-width: none;
+  margin: 24px 0 0;
+  padding: 0;
+  font-size: 14px;
+  line-height: 1.65;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  color: var(--wb-text);
+  justify-self: stretch;
+  align-self: stretch;
+}
+.wb .outgoing-message .message-author {
+  margin: 0 0 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--wb-text);
+}
+.wb .outgoing-message .message-content {
+  border-left: 2px solid var(--wb-user-rule);
+  background: var(--wb-user);
+  color: var(--wb-text);
+  padding: 10px 14px;
+}
+.wb .outgoing-message .message-actions {
+  color: var(--wb-muted);
+}
+/* The terminal overlays the bottom of the workspace; WorkbenchTerminal publishes its height on
+   .wb-workspace. Reserve it in every column above (except the icon rail it does not cover) so the
+   composer, explorer and dock stay reachable while the terminal is open. */
+.wb .wb-workspace:has(> .wb-terminal) > :not(.wb-terminal):not(.wb-rail) {
+  padding-bottom: var(--workbench-terminal-height, 0px);
+}

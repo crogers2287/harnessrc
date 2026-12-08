@@ -136,7 +136,15 @@ export const ComposerInput = forwardRef<
           event.stopPropagation();
           const files = filesFrom(event.clipboardData);
           if (files.length) attach(files);
-          insertText(event.clipboardData.getData('text/plain'));
+          const text = event.clipboardData.getData('text/plain');
+          if (!files.length && !text) {
+            // Say what the browser actually handed over, so a failed image paste is diagnosable.
+            const types = Array.from(event.clipboardData.types);
+            setError(
+              `This paste contained no image the browser could read (clipboard types: ${types.join(', ') || 'none'}). Try the Paste button or choose Photos.`,
+            );
+          }
+          insertText(text);
         }}
         onBeforeInput={(event) => {
           const native = event.nativeEvent as InputEvent;
