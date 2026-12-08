@@ -8,6 +8,11 @@ export class ApiError extends Error {
   }
 }
 let transportOrigin = '';
+export function websocketUrl(path: string) {
+  const url = new URL(path, transportOrigin || location.origin);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  return url.href;
+}
 export async function selectTransport() {
   try {
     const config = await fetch('/api/connection', { signal: AbortSignal.timeout(3000) }).then((r) =>
