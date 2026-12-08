@@ -1,6 +1,7 @@
 import { WorkspacePalette } from './WorkspacePalette.tsx';
 import { WorkbenchInspector, type WorkbenchTab } from './WorkbenchInspector.tsx';
-import { WorkspaceCleanup } from './WorkspaceCleanup.tsx';
+import { WorkspaceCleanup, cleanupCandidates } from './WorkspaceCleanup.tsx';
+import { WorkbenchShell, WorkbenchStatus, dotTone, projectName, type RailTarget } from './WorkbenchShell.tsx';
 import { WorkbenchTerminal } from './WorkbenchTerminal.tsx';
 import { WorkspaceTabs, useWorkspaceTabs } from './WorkspaceTabs.tsx';
 import { conversationItems } from './conversation-items.ts';
@@ -45,12 +46,18 @@ import { OutgoingMessages, useOutgoing } from './outgoing.tsx';
 import { NewSession } from './NewSession.tsx';
 import { SessionDrawer } from './SessionDrawer.tsx';
 import { HelperDrawer } from './HelperDrawer.tsx';
-import { ComposerStatus } from './ComposerStatus.tsx';
+import { useComposerStatus } from './ComposerStatus.tsx';
 import { useEffect, useRef, useState, useMemo, type FormEvent, type ReactNode } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { GoalPanel } from './GoalPanel.tsx';
 import { MessageMarkdown } from './MessageMarkdown.tsx';
 import {
+  Archive,
+  Bell,
+  ChevronDown,
+  Folder,
+  History as HistoryIcon,
+  Plus,
   Keyboard,
   ArrowLeft,
   ArrowDown,
@@ -59,14 +66,9 @@ import {
   ChevronRight,
   CircleHelp,
   Info,
-  Layers,
   ListTodo,
   MessageSquare,
-  SquarePen,
-  Square,
-  Menu,
   MoreHorizontal,
-  Search,
   Settings,
   ShieldCheck,
   Wifi,
@@ -103,11 +105,6 @@ type Route = {
   tab?: string;
 };
 const getRoute = (): Route => Object.fromEntries(new URLSearchParams(location.search));
-const previewText = (text: string) =>
-  text
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/[*_`#]/g, '')
-    .trim();
 const scrollPositions = new Map<string, number>();
 const drafts = new Map<string, string>();
 function restoreDraft(id: string) {
@@ -411,255 +408,365 @@ export function App() {
   const shown = matching.filter(
     (s) => !s.parentSessionId || !matching.some((parent) => parent.id === s.parentSessionId),
   );
+  const admin = !!auth.data.device.admin;
+  const view = route.view === 'cleanup' ? undefined : route.view;
+  const attention = sessions.reduce((n, s) => n + s.pendingCount, 0);
+  const archivedCount = sessions.filter(isSaved).length;
+  const staleCount = cleanupCandidates(sessions, workspaceTabs.ids, lastOpened).length;
+  const backToChat = () => navigate(selected ? { session: selected.id } : {});
+  const showTerminal = admin && !!selected && !view && !helperOpen;
+  const showDock = inspectorOpen && !!selected && !view && !helperOpen;
+  const railActive: RailTarget =
+    route.view === 'attention'
+      ? 'attention'
+      : route.view === 'cleanup'
+        ? 'cleanup'
+        : route.view === 'settings'
+          ? 'settings'
+          : showDock && inspectorTab === 'files'
+            ? 'files'
+            : terminalOpen && showTerminal
+              ? 'terminal'
+              : 'projects';
+  const selectRail = (target: RailTarget) => {
+    if (target === 'projects') {
+      if (mobile) openDrawer();
+      else {
+        setSidebarHidden(false);
+        if (route.view) backToChat();
+      }
+    } else if (target === 'attention') navigate({ view: 'attention' });
+    else if (target === 'cleanup') navigate({ ...(selected ? { session: selected.id } : {}), view: 'cleanup' });
+    else if (target === 'settings') navigate({ view: 'settings' });
+    else if (target === 'terminal') {
+      if (route.view) backToChat();
+      setTerminalOpen((open) => !open);
+    } else if (selected) {
+      if (route.view) backToChat();
+      setInspectorTab('files');
+      setInspectorOpen(true);
+    }
+  };
   return (
-    <div className={`app dsh-layout-preview relay-workbench ${sidebarHidden?'workbench-sidebar-hidden':''} ${route.session || route.view ? 'has-detail' : ''}`}>
-      <SessionDrawer open={drawerOpen} close={closeDrawer}>
-        <header className="brand">
-          <div className="brand-mark">
-            <MessageSquare size={23} aria-hidden="true" />
-          </div>
-          <div>
-            <h1>Relay</h1>
-            <span>Your agent workspace</span>
-          </div>
-        </header>
-        <div className="inbox-heading">
-          <h2>Sessions</h2>
-          <span className="count">{shown.length}</span>
-          {!!auth.data.device.admin && (
-            <button
-              className="new-session-trigger"
-              aria-label="New session"
-              onClick={() => navigate({ view: 'new' })}
-            >
-              <SquarePen size={20} aria-hidden="true" />
-              <span className="sr-only">New session</span>
-            </button>
-          )}
-          <span className="host-health">
-            <span
-              className={connection === 'connected' ? 'online' : 'offline'}
-              aria-hidden="true"
-            />
-            {connection === 'connected' ? 'Live updates' : 'Reconnecting'}
-          </span>
-        </div>
-        <label className="search">
-          <Search size={18} aria-hidden="true" />
-          <span className="sr-only">Search sessions</span>
-          <input
-            type="search"
-            placeholder="Session, agent, directory, host…"
-            value={filters.search}
-            onChange={(e) => setFilters({ ...filters, search: e.target.value })}
-          />
-        </label>
-        <SessionFilters
+    <WorkbenchShell
+      mobile={mobile}
+      sidebarHidden={sidebarHidden}
+      toggleSidebar={() => setSidebarHidden((hidden) => !hidden)}
+      openDrawer={openDrawer}
+      openPalette={() => setPaletteOpen(true)}
+      openCleanup={() => selectRail('cleanup')}
+      terminal={
+        admin && selected ? { open: terminalOpen, toggle: () => selectRail('terminal') } : undefined
+      }
+      workbench={
+        selected
+          ? {
+              open: inspectorOpen,
+              toggle: () => {
+                if (route.view) backToChat();
+                setInspectorOpen((open) => !open);
+              },
+            }
+          : undefined
+      }
+      rail={{ active: railActive, select: selectRail, attention }}
+      mainInert={(drawerOpen && mobile) || (helperOpen && mobile)}
+      dockMode={inspectorMode}
+      status={
+        <WorkbenchStatus
+          connection={connection}
           sessions={sessions}
-          value={filters}
-          onChange={setFilters}
-          count={shown.length}
-          groupByDir={groupByDir}
-          onGroupByDir={setGroupByDir}
+          terminal={admin && selected ? () => selectRail('terminal') : undefined}
         />
-        <div className="session-list">
-          {(groupByDir ? groupByCwd(shown) : [{ cwd: undefined, sessions: shown }]).map((group) => (
-            <Fragment key={group.cwd ?? ''}>
-              {group.cwd !== undefined && (
-                <button type="button" className="session-group workbench-project" title={group.cwd || undefined}
-                  aria-expanded={!collapsedGroups.includes(group.cwd)}
-                  onClick={() => {
-                    const cwd = group.cwd!;
-                    setCollapsedGroups((old) => old.includes(cwd) ? old.filter((id) => id !== cwd) : [...old, cwd]);
-                  }}>
-                  <span aria-hidden="true">{collapsedGroups.includes(group.cwd) ? "▸" : "▾"}</span>
-                  <span>{group.cwd.split('/').filter(Boolean).at(-1) ?? 'No directory'}</span>
-                  <code>{group.cwd}</code>
-                  <span className="count">{group.sessions.length}</span>
-                </button>
-              )}
-              {(group.cwd !== undefined && collapsedGroups.includes(group.cwd) ? [] : group.sessions).map((s) => {
-                const recent = sessionRecency(s, lastOpened);
-                return (
-                  <SessionRow
-                    session={s}
-                    selected={selected?.id === s.id}
-                    key={s.id}
-                    open={() => navigate({ session: s.id })}
+      }
+      explorer={
+        <SessionDrawer open={drawerOpen} close={closeDrawer}>
+          <div className="wb-sidehead">
+            <h2>Projects</h2>
+            <span className="wb-count">{shown.length}</span>
+            <span className="wb-spacer" />
+            {admin && (
+              <button
+                type="button"
+                className="wb-icon"
+                aria-label="New session"
+                title="New session"
+                onClick={() => navigate({ view: 'new' })}
+              >
+                <Plus size={16} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          <label className="wb-filter">
+            <span className="sr-only">Search sessions</span>
+            <input
+              type="search"
+              placeholder="Filter projects or sessions"
+              value={filters.search}
+              onChange={(e) => setFilters({ ...filters, search: e.target.value })}
+            />
+          </label>
+          <SessionFilters
+            sessions={sessions}
+            value={filters}
+            onChange={setFilters}
+            count={shown.length}
+            groupByDir={groupByDir}
+            onGroupByDir={setGroupByDir}
+          />
+          <div className="wb-treelist">
+            <div className="wb-grouphead">
+              {filters.scope === 'history' ? 'Archived sessions' : 'Active workspaces'}
+              <span className="wb-spacer" />
+              <span>{shown.length}</span>
+            </div>
+            {(groupByDir ? groupByCwd(shown) : [{ cwd: undefined, sessions: shown }]).map((group) => (
+              <Fragment key={group.cwd ?? ''}>
+                {group.cwd !== undefined && (
+                  <button
+                    type="button"
+                    className="wb-project"
+                    title={group.cwd || undefined}
+                    aria-expanded={!collapsedGroups.includes(group.cwd)}
+                    onClick={() => {
+                      const cwd = group.cwd!;
+                      setCollapsedGroups((old) =>
+                        old.includes(cwd) ? old.filter((id) => id !== cwd) : [...old, cwd],
+                      );
+                    }}
                   >
-                    <div className={`harness-mark ${s.harness}`} aria-hidden="true">
-                      {s.harness === 'claude'
-                        ? 'C'
-                        : s.harness === 'codex'
-                          ? '⌘'
-                          : s.harness.slice(0, 1).toUpperCase()}
-                    </div>
-                    <div className="session-summary">
-                      <div className="row-title">
-                        <strong>
+                    {collapsedGroups.includes(group.cwd) ? (
+                      <ChevronRight size={14} aria-hidden="true" />
+                    ) : (
+                      <ChevronDown size={14} aria-hidden="true" />
+                    )}
+                    <Folder size={14} aria-hidden="true" />
+                    <span>{group.cwd.split('/').filter(Boolean).at(-1) ?? 'No directory'}</span>
+                    <small>{group.sessions.length}</small>
+                  </button>
+                )}
+                {(group.cwd !== undefined && collapsedGroups.includes(group.cwd)
+                  ? []
+                  : group.sessions
+                ).map((s) => {
+                  const recent = sessionRecency(s, lastOpened);
+                  return (
+                    <SessionRow
+                      session={s}
+                      selected={selected?.id === s.id}
+                      key={s.id}
+                      open={() => navigate({ session: s.id })}
+                    >
+                      <span
+                        className={`wb-dot ${dotTone(s)}`}
+                        role="img"
+                        aria-label={isSaved(s) ? 'Saved' : s.status}
+                      />
+                      <span className="wb-info">
+                        <span className="wb-name">
                           {s.pinned ? '★ ' : ''}
                           {sessionLabel(s)}
-                        </strong>
-                      </div>
-                      <div className="session-meta compact-session-meta">
-                        <span>
-                          {s.agentPreset ? `${s.agentPreset} · ` : ''}
-                          {s.model || agentLabel(s.harness)}
                         </span>
-                        <span>{s.hostId}</span>
-                      </div>
-                      <div className="session-cwd" title={s.cwd}>
-                        <span>CWD</span> <code>{s.cwd || 'Not reported'}</code>
-                      </div>
-
-                      <p>
-                        {previewText(s.preview) ||
-                          (s.capabilities.sendMessage
-                            ? 'Start a conversation'
-                            : 'Chat connection needs attention')}
-                      </p>
-                      <div className="row-bottom">
-                        {isSaved(s) ? (
-                          <span className="saved-session-label">Saved session</span>
-                        ) : (
-                          <Status status={s.status} />
-                        )}
+                        <span className="wb-meta">
+                          {isSaved(s) ? 'Saved session · ' : ''}
+                          {s.hostId} · {s.model || agentLabel(s.harness)}
+                          {s.agentPreset ? ` · ${s.agentPreset}` : ''}
+                        </span>
                         <time
+                          className="sr-only"
                           dateTime={recent.timestamp}
-                          title={`Last ${recent.source.toLowerCase()}`}
-                        >
-                          {recent.source} {when(recent.timestamp).toLowerCase()}
-                        </time>
-                        {s.pendingCount > 0 && (
-                          <span className="attention-count">
-                            <CircleHelp size={14} aria-hidden="true" />
-                            {s.pendingCount} waiting
-                          </span>
-                        )}
-                        {s.queuedCount > 0 && (
-                          <span className="queued-count">{s.queuedCount} queued</span>
-                        )}
-                      </div>
-                    </div>
-                    {!isSaved(s) && read[s.id] !== s.lastActivity && (
-                      <span className="unread" aria-label="Unread activity" />
-                    )}
-                  </SessionRow>
-                );
-              })}
-            </Fragment>
-          ))}
-          {shown.length === 0 && (
-            <Empty title={sessions.length ? 'No matching sessions' : 'No sessions yet'}>
-              {sessions.length
-                ? 'Change filters or switch between Live and History.'
-                : 'Existing Herdr sessions appear here automatically. Check host connectivity in Settings.'}
-            </Empty>
-          )}
-        </div>
-        <nav className="sidebar-nav">
-          {!!auth.data.device.admin && (
-            <button onClick={showHelper} aria-label="Open helper chat">
-              <MessageSquare size={20} aria-hidden="true" /> Helper
-            </button>
-          )}
-          <button onClick={() => navigate({ view: 'attention' })}>
-            <CircleHelp size={20} aria-hidden="true" />
-            Needs attention{' '}
-            <span className="count">{sessions.reduce((n, s) => n + s.pendingCount, 0)}</span>
-          </button>
-          <button onClick={() => navigate({ view: 'cleanup' })}>Workspace cleanup</button>
-          <button onClick={() => navigate({ view: 'settings' })}>
-            <Settings size={20} aria-hidden="true" />
-            Settings
-          </button>
-        </nav>
-      </SessionDrawer>
-      <main className="main-pane" inert={(drawerOpen && mobile) || (helperOpen && mobile)}>
-        {(!helperOpen || !mobile) && !route.view && selected && (
-          <div className="workbench-toolbar">
-            {!mobile && <button type="button" aria-pressed={!sidebarHidden} onClick={()=>setSidebarHidden(hidden=>!hidden)}>Projects</button>}
-            <button type="button" onClick={()=>setPaletteOpen(true)}>Search / commands</button>
-            {!!auth.data.device.admin && <button type="button" aria-pressed={terminalOpen} onClick={() => setTerminalOpen(open => !open)}>Terminal</button>}
-            <button type="button" aria-pressed={inspectorOpen} onClick={() => setInspectorOpen(open => !open)}>Workbench</button>
-            {!!auth.data.device.admin && <button type="button" onClick={showHelper}>Assistant</button>}
+                        >{`${recent.source} ${when(recent.timestamp).toLowerCase()}`}</time>
+                      </span>
+                      {s.pendingCount > 0 && (
+                        <span className="wb-flag" title={`${s.pendingCount} waiting`}>
+                          !<span className="sr-only"> {s.pendingCount} waiting</span>
+                        </span>
+                      )}
+                      {s.queuedCount > 0 && (
+                        <span className="sr-only">{s.queuedCount} queued</span>
+                      )}
+                      {!isSaved(s) && read[s.id] !== s.lastActivity && (
+                        <span className="unread" aria-label="Unread activity" />
+                      )}
+                    </SessionRow>
+                  );
+                })}
+              </Fragment>
+            ))}
+            {shown.length === 0 && (
+              <Empty title={sessions.length ? 'No matching sessions' : 'No sessions yet'}>
+                {sessions.length
+                  ? 'Change filters or switch between Live and History.'
+                  : 'Existing Herdr sessions appear here automatically. Check host connectivity in Settings.'}
+              </Empty>
+            )}
           </div>
-        )}
-        {(!helperOpen || !mobile) && !route.view && selected && (
-          <WorkspaceTabs ids={workspaceTabs.ids} sessions={sessions} activeId={selected.id}
-            select={(id) => navigate({ session: id })}
-            close={(id) => {
-              const remaining = workspaceTabs.ids.filter((tab) => tab !== id);
-              workspaceTabs.setIds(remaining);
-              if (id === selected.id) {
-                const next = [...remaining].reverse().find((tab) => sessions.some((s) => s.id === tab));
-                if (next) navigate({ session: next });
-                else navigate({ view: "workspace-empty" });
+          <div className="wb-sidefoot">
+            <button type="button" onClick={() => navigate({ view: 'attention' })}>
+              <Bell size={14} aria-hidden="true" /> Needs attention
+              <span className="wb-spacer" />
+              <span className="wb-amber">{attention}</span>
+            </button>
+            <button type="button" onClick={() => selectRail('cleanup')}>
+              <Archive size={14} aria-hidden="true" /> Workspace cleanup
+              <span className="wb-spacer" />
+              <small>{staleCount}</small>
+            </button>
+            <button
+              type="button"
+              aria-pressed={filters.scope === 'history'}
+              onClick={() =>
+                setFilters({
+                  ...filters,
+                  scope: filters.scope === 'history' ? 'live' : 'history',
+                  status: 'all',
+                  host: 'all',
+                  cwd: 'all',
+                })
               }
-            }} />
-        )}
-        {helperOpen && mobile ? null : route.view === 'new' ? (
-          <NewSession
-            sessions={sessions}
-            back={() => navigate(selected ? { session: selected.id } : {})}
-            opened={(id) => navigate({ session: id })}
-          />
-        ) : route.view === 'cleanup' ? (
-          <><PageHeader title="Workspace cleanup" back={() => navigate(selected ? {session:selected.id} : {})}/><WorkspaceCleanup sessions={sessions} openIds={workspaceTabs.ids} lastOpened={lastOpened}/></>
-        ) : route.view === 'settings' ? (
-          <SettingsView admin={!!auth.data.device.admin} back={() => navigate({})} />
-        ) : route.view === 'attention' ? (
-          <Attention sessions={sessions} navigate={navigate} />
-        ) : route.view === "workspace-empty" ? (
-          <div className="welcome"><h2>No open conversations</h2><button className="primary" onClick={openDrawer}>Open sessions</button></div>
-        ) : selected ? (
-          <Conversation
+            >
+              <HistoryIcon size={14} aria-hidden="true" /> Archived sessions
+              <span className="wb-spacer" />
+              <small>{archivedCount}</small>
+            </button>
+            {mobile && (
+              <button type="button" onClick={() => navigate({ view: 'settings' })}>
+                <Settings size={14} aria-hidden="true" /> Settings
+              </button>
+            )}
+          </div>
+        </SessionDrawer>
+      }
+      dock={
+        showDock && selected ? (
+          <WorkbenchSessionInspector
             key={selected.id}
             session={selected}
-            connection={connection}
-            route={route}
-            back={openDrawer}
-            navigate={navigate}
-            showHelper={auth.data.device.admin ? showHelper : undefined}
+            tab={inspectorTab}
+            setTab={setInspectorTab}
+            mode={inspectorMode}
+            setMode={setInspectorMode}
+            close={() => setInspectorOpen(false)}
+            showHelper={admin ? showHelper : undefined}
           />
-        ) : (
-          <div className="welcome">
-            <div className="welcome-icon">
-              <MessageSquare size={32} aria-hidden="true" />
-            </div>
-            <h2>Your work, within reach.</h2>
-            <button className="primary" onClick={openDrawer}>
+        ) : undefined
+      }
+      terminalPanel={
+        terminalOpen && showTerminal && selected ? (
+          <WorkbenchTerminal session={selected} hide={() => setTerminalOpen(false)} />
+        ) : undefined
+      }
+    >
+      {(!helperOpen || !mobile) && !view && selected && (
+        <WorkspaceTabs
+          ids={workspaceTabs.ids}
+          sessions={sessions}
+          activeId={selected.id}
+          select={(id) => navigate({ session: id })}
+          add={() => (mobile ? openDrawer() : setPaletteOpen(true))}
+          close={(id) => {
+            const remaining = workspaceTabs.ids.filter((tab) => tab !== id);
+            workspaceTabs.setIds(remaining);
+            if (id === selected.id) {
+              const next = [...remaining].reverse().find((tab) => sessions.some((s) => s.id === tab));
+              if (next) navigate({ session: next });
+              else navigate({ view: 'workspace-empty' });
+            }
+          }}
+        />
+      )}
+      {helperOpen && mobile ? null : view === 'new' ? (
+        <NewSession
+          sessions={sessions}
+          back={() => navigate(selected ? { session: selected.id } : {})}
+          opened={(id) => navigate({ session: id })}
+        />
+      ) : view === 'settings' ? (
+        <SettingsView admin={admin} back={() => navigate({})} />
+      ) : view === 'attention' ? (
+        <Attention sessions={sessions} navigate={navigate} />
+      ) : view === 'workspace-empty' ? (
+        <div className="wb-welcome">
+          <h2>No open conversations</h2>
+          {!mobile && (
+            <button className="wb-primary" onClick={openDrawer}>
               Open sessions
             </button>
-            <p>
-              Open a session to follow the conversation, answer a question, or queue what comes
-              next.
-            </p>
-            <div className="welcome-note">
-              <ShieldCheck size={18} aria-hidden="true" />
-              Private connection. Your agents keep running.
-            </div>
-            {inbox.error && <p role="alert">{inbox.error.message}</p>}
-          </div>
-        )}
-        {terminalOpen && selected && !route.view && !helperOpen && !!auth.data.device.admin && (
-          <WorkbenchTerminal session={selected} hide={() => setTerminalOpen(false)} />
-        )}
-      </main>
-      {inspectorOpen && selected && !route.view && !helperOpen && (
-        <WorkbenchSessionInspector key={selected.id} session={selected} tab={inspectorTab} setTab={setInspectorTab} mode={inspectorMode} setMode={setInspectorMode} close={() => setInspectorOpen(false)}/>
+          )}
+        </div>
+      ) : selected ? (
+        <Conversation
+          key={selected.id}
+          session={selected}
+          connection={connection}
+          route={route}
+          navigate={navigate}
+          showHelper={admin ? showHelper : undefined}
+        />
+      ) : (
+        <div className="wb-welcome">
+          <MessageSquare size={28} aria-hidden="true" />
+          <h2>Your work, within reach.</h2>
+          {!mobile && (
+            <button className="wb-primary" onClick={openDrawer}>
+              Open sessions
+            </button>
+          )}
+          <p>
+            Open a session to follow the conversation, answer a question, or queue what comes next.
+          </p>
+          <p className="wb-muted">
+            <ShieldCheck size={14} aria-hidden="true" /> Private connection. Your agents keep
+            running.
+          </p>
+          {inbox.error && <p role="alert">{inbox.error.message}</p>}
+        </div>
       )}
-      {paletteOpen && <WorkspacePalette sessions={sessions} choose={id=>navigate({session:id})} close={()=>setPaletteOpen(false)}
-        actions={[
-          {label:'New session',run:()=>navigate({view:'new'})},
-          {label:'Workspace cleanup',run:()=>navigate({view:'cleanup'})},
-          {label:'Needs attention',run:()=>navigate({view:'attention'})},
-          {label:'Settings',run:()=>navigate({view:'settings'})},
-          ...(selected ? [{label:'Open workbench',run:()=>{navigate({session:selected.id});setInspectorOpen(true);}}] : []),
-          ...(selected&&auth.data.device.admin?[{label:'Open project terminal',run:()=>{navigate({session:selected.id});setTerminalOpen(true);}}]:[]),
-          ...(auth.data.device.admin?[{label:'Open assistant',run:showHelper}]:[])
-        ].filter(action=>action.label!=='New session'||!!auth.data.device.admin)} />}
-      {!!auth.data.device.admin && (
+      {route.view === 'cleanup' && (
+        <WorkspaceCleanup
+          sessions={sessions}
+          openIds={workspaceTabs.ids}
+          lastOpened={lastOpened}
+          close={backToChat}
+        />
+      )}
+      {paletteOpen && (
+        <WorkspacePalette
+          sessions={sessions}
+          choose={(id) => navigate({ session: id })}
+          close={() => setPaletteOpen(false)}
+          actions={[
+            { label: 'New session', run: () => navigate({ view: 'new' }) },
+            { label: 'Workspace cleanup', run: () => selectRail('cleanup') },
+            { label: 'Needs attention', run: () => navigate({ view: 'attention' }) },
+            { label: 'Settings', run: () => navigate({ view: 'settings' }) },
+            ...(selected
+              ? [
+                  {
+                    label: 'Open workbench',
+                    run: () => {
+                      navigate({ session: selected.id });
+                      setInspectorOpen(true);
+                    },
+                  },
+                ]
+              : []),
+            ...(selected && admin
+              ? [
+                  {
+                    label: 'Open project terminal',
+                    run: () => {
+                      navigate({ session: selected.id });
+                      setTerminalOpen(true);
+                    },
+                  },
+                ]
+              : []),
+            ...(admin ? [{ label: 'Open assistant', run: showHelper }] : []),
+          ].filter((action) => action.label !== 'New session' || admin)}
+        />
+      )}
+      {admin && (
         <HelperDrawer
           open={helperOpen}
           show={showHelper}
@@ -671,10 +778,10 @@ export function App() {
           }}
         />
       )}
-    </div>
+    </WorkbenchShell>
   );
 }
-function WorkbenchSessionInspector({session, tab, setTab, mode, setMode, close}: {session: SessionView; tab: WorkbenchTab; setTab:(tab:WorkbenchTab)=>void; mode:'dock'|'overlay'; setMode:(mode:'dock'|'overlay')=>void; close:()=>void}) {
+function WorkbenchSessionInspector({session, tab, setTab, mode, setMode, close, showHelper}: {session: SessionView; tab: WorkbenchTab; setTab:(tab:WorkbenchTab)=>void; mode:'dock'|'overlay'; setMode:(mode:'dock'|'overlay')=>void; close:()=>void; showHelper?: () => void}) {
   const [child,setChild] = useState<string>();
   const detail = useQuery<Detail>({queryKey:['detail',session.id],queryFn:()=>api('/api/sessions/'+session.id),enabled:tab==='plan'||tab==='queue'});
   const state = detail.isPending ? <p role="status">Loading session details…</p> : detail.error ? <p role="alert">{detail.error.message}</p> : undefined;
@@ -683,6 +790,7 @@ function WorkbenchSessionInspector({session, tab, setTab, mode, setMode, close}:
     plan={state ?? (detail.data?.plan ? <section className="page-content"><h3>Agent plan</h3><p>{detail.data.plan.text}</p><ol>{detail.data.plan.steps.map((step,i)=><li key={i}><strong>{step.status}</strong> — {step.text}</li>)}</ol></section>:<p>No structured plan reported.</p>)}
     queue={state ?? <QueueView session={session} tasks={detail.data?.tasks??[]}/>}
     agents={<>{child && <button className="secondary" onClick={()=>setChild(undefined)}>Back to agents</button>}<Subagents sessionId={session.id} childId={child} select={setChild} renderEvent={event=><EventCard event={event}/>}/></>}
+    assistant={<section><h3>Assistant</h3><p className="wb-muted">Ask the Relay assistant about this workspace, launch sessions or route instructions. It runs in its own drawer and keeps this conversation in place.</p>{showHelper ? <button type="button" className="wb-primary" onClick={showHelper}>Open assistant</button> : <p className="wb-muted">The assistant is available to administrator devices.</p>}</section>}
   /></MediaPreviewProvider>;
 }
 function Pair({ onPaired }: { onPaired: () => void }) {
@@ -774,14 +882,12 @@ function Conversation({
   session,
   connection,
   route,
-  back,
   navigate,
   showHelper,
 }: {
   session: SessionView;
   connection: string;
   route: Route;
-  back: () => void;
   navigate: (route: Route) => void;
   showHelper?: () => void;
 }) {
@@ -1195,6 +1301,7 @@ function Conversation({
       setLoadingMore(false);
     }
   };
+  const composerStatus = useComposerStatus(session);
   const conversationNavigation = (
     <ConversationNavigation
       sessionId={session.id}
@@ -1210,10 +1317,7 @@ function Conversation({
   if (route.view === 'subagents')
     return (
       <MediaPreviewProvider>
-        <header className="conversation-header">
-          <IconButton label="Open sessions" className="mobile-back" onClick={back}>
-            <Menu size={22} />
-          </IconButton>
+        <header className="wb-chathead conversation-header">
           <button className="parent-breadcrumb" onClick={() => navigate({ session: session.id })}>
             <ArrowLeft size={17} aria-hidden="true" />
             <span>{sessionLabel(session)}</span>
@@ -1323,75 +1427,78 @@ function Conversation({
     );
   return (
     <MediaPreviewProvider>
-      <header className="conversation-header">
-        <IconButton label="Open sessions" className="mobile-back" onClick={back}>
-          <Menu size={22} />
-        </IconButton>
-        <div className="conversation-heading">
-          <button
-            className="conversation-title-button"
-            aria-label="Show session information"
-            onClick={() => navigate({ session: session.id, view: 'details' })}
-          >
-            <h2 title={sessionLabel(session)}>{sessionLabel(session)}</h2>
-            <span className="header-model">
-              {agentLabel(session.harness)}
-              {session.agentPreset ? ` · ${session.agentPreset}` : ''}
-              {session.model ? ` · ${session.model}` : ''} <span aria-hidden="true">⌄</span>
-            </span>
-          </button>
-        </div>
-        {showHelper && (
-          <IconButton label="Open Relay helper" onClick={showHelper}>
-            <MessageSquare size={22} />
-          </IconButton>
-        )}
-        <IconButton
-          label="Agent tasks"
-          onClick={() => navigate({ session: session.id, view: 'queue' })}
-        >
-          <ListTodo size={22} />
-          {session.queuedCount > 0 && <span className="icon-badge">{session.queuedCount}</span>}
-        </IconButton>
-        <IconButton
-          label="Export loaded conversation"
-          onClick={() => {
-            const blob = new Blob(
-              [
-                merged
-                  .map(
-                    (e) =>
-                      `## ${e.kind} · ${e.timestamp}\n\n${String(e.data.text ?? JSON.stringify(e.data))}`,
-                  )
-                  .join('\n\n'),
-              ],
-              { type: 'text/markdown' },
-            );
-            const url = URL.createObjectURL(blob);
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = 'conversation.md';
-            link.click();
-            URL.revokeObjectURL(url);
-          }}
-        >
-          <Download size={20} />
-        </IconButton>
-        <IconButton
-          label="Session details"
+      <header className="wb-chathead">
+        <button
+          className="wb-titlebutton"
+          aria-label="Show session information"
           onClick={() => navigate({ session: session.id, view: 'details' })}
         >
-          <MoreHorizontal size={23} />
-        </IconButton>
-      </header>
-      {/* One row under the title: conversation picker, Chat/Activity, status and folder. */}
-      <div className="conversation-subbar">
-        {conversationNavigation}
-        <div className="chat-context-strip">
-          <Status status={session.status} />
-          {session.cwd && <span title={session.cwd}>{session.cwd}</span>}
+          <h1 title={sessionLabel(session)}>{sessionLabel(session)}</h1>
+          <span className="wb-crumb">
+            {projectName(session)} / {session.hostId} / {agentLabel(session.harness)}
+            {session.agentPreset ? ` · ${session.agentPreset}` : ''}
+            {session.model ? ` · ${session.model}` : ''}
+          </span>
+        </button>
+        <span className="wb-spacer" />
+        <div className="wb-buttonrow">
+          {conversationNavigation}
+          <span className="wb-chatstatus">
+            <Status status={session.status} />
+          </span>
+          {showHelper && (
+            <button type="button" className="wb-icon" aria-label="Open Relay helper" title="Open Relay helper" onClick={showHelper}>
+              <MessageSquare size={16} aria-hidden="true" />
+            </button>
+          )}
+          <button
+            type="button"
+            className="wb-icon"
+            aria-label="Agent tasks"
+            title="Agent tasks"
+            onClick={() => navigate({ session: session.id, view: 'queue' })}
+          >
+            <ListTodo size={16} aria-hidden="true" />
+            {session.queuedCount > 0 && <span className="icon-badge wb-badge">{session.queuedCount}</span>}
+          </button>
+          <button
+            type="button"
+            className="wb-icon"
+            aria-label="Export loaded conversation"
+            title="Export loaded conversation"
+            onClick={() => {
+              const blob = new Blob(
+                [
+                  merged
+                    .map(
+                      (e) =>
+                        `## ${e.kind} · ${e.timestamp}\n\n${String(e.data.text ?? JSON.stringify(e.data))}`,
+                    )
+                    .join('\n\n'),
+                ],
+                { type: 'text/markdown' },
+              );
+              const url = URL.createObjectURL(blob);
+              const link = document.createElement('a');
+              link.href = url;
+              link.download = 'conversation.md';
+              link.click();
+              URL.revokeObjectURL(url);
+            }}
+          >
+            <Download size={16} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="wb-icon"
+            aria-label="Session details"
+            title="Session details"
+            onClick={() => navigate({ session: session.id, view: 'details' })}
+          >
+            <MoreHorizontal size={16} aria-hidden="true" />
+          </button>
         </div>
-      </div>
+      </header>
       {connection !== 'connected' && (
         <div className="connection-banner" role="status">
           <WifiOff size={16} aria-hidden="true" />
@@ -1399,7 +1506,7 @@ function Conversation({
         </div>
       )}
       <div
-        className="conversation-scroll"
+        className="wb-transcript"
         ref={scroll}
         onPointerDown={() => {
           pinned.current = false;
@@ -1433,6 +1540,7 @@ function Conversation({
           }
         }}
       >
+        <div className="wb-content">
         {hasMore && merged.length >= 100 && (
           <button className="load-older" onClick={() => void loadOlder()} disabled={loadingMore}>
             {loadingMore ? 'Loading…' : 'Load earlier messages'}
@@ -1465,7 +1573,7 @@ function Conversation({
                 : 'Ask a question, describe a change, or attach a file to get started.'}
           </Empty>
         )}
-        <div className="transcript" ref={transcript}>
+        <div className="transcript wb-messages" ref={transcript}>
           {visible.map((event) => (
             <div key={event.id} data-event-id={event.id}>
               <RichActionContext.Provider
@@ -1528,6 +1636,7 @@ function Conversation({
               />
             ))}
         </div>
+        </div>
       </div>
       {!atBottom && pending.length === 0 && (
         <button
@@ -1542,7 +1651,8 @@ function Conversation({
           Latest messages
         </button>
       )}
-      <div className="composer-area" ref={composerArea}>
+      <div className="wb-composerregion" ref={composerArea}>
+        <div className="wb-composerwrap">
         {!!detail.data?.tasks.some((t) => t.status === 'pending') && (
           <button
             type="button"
@@ -1589,8 +1699,14 @@ function Conversation({
         )}
         {session.capabilities.queueTask ? (
           <>
+            <div className="wb-contextrow">
+              {composerStatus.usage}
+              <span className="wb-spacer" />
+              {composerStatus.permissions}
+              {composerStatus.mode}
+            </div>
             <form
-              className="composer"
+              className="wb-composer"
               onSubmit={submit}
               onDragOver={(e) => {
                 if (session.capabilities.attachFiles) e.preventDefault();
@@ -1630,36 +1746,40 @@ function Conversation({
                 onChange={setDraft}
                 onSubmit={submit}
               />
-              <div className="composer-controls">
+              <div className="wb-composerbar">
                 {session.capabilities.attachFiles && (
                   <AttachmentPicker
                     disabled={attachments.files.length >= 10}
                     add={attachments.add}
                   />
                 )}
-                <div className="composer-mode">
-                  <Layers size={16} aria-hidden="true" />
-                  <label className="sr-only" htmlFor="mode">
-                    Instruction behavior
-                  </label>
-                  <select id="mode" value={behavior} onChange={(e) => setBehavior(e.target.value)}>
-                    <option value="auto">
-                      {mode === 'steer' ? 'Steer active turn' : 'Send message'}
-                    </option>
-                    <option value="queue">Queue for later</option>
-                  </select>
-                </div>
+                {voice.button}
+                {composerStatus.model}
+                {composerStatus.thinking}
+                <span className="wb-spacer" />
                 <button
                   type="button"
-                  className="secondary"
+                  className="wb-icon"
                   aria-label="Quick shortcuts"
+                  title="Quick shortcuts"
                   onClick={() => setShortcutsOpen(true)}
                 >
-                  <Keyboard size={20} />
+                  <Keyboard size={15} />
                 </button>
-                {voice.button}
+                <label className="sr-only" htmlFor="mode">
+                  Instruction behavior
+                </label>
+                <select
+                  id="mode"
+                  className="wb-mode"
+                  value={behavior}
+                  onChange={(e) => setBehavior(e.target.value)}
+                >
+                  <option value="auto">{mode === 'steer' ? 'Steer active turn' : 'Send message'}</option>
+                  <option value="queue">Queue for later</option>
+                </select>
                 <button
-                  className="send-button"
+                  className="wb-send wb-primary"
                   type={showStop ? 'button' : 'submit'}
                   onClick={
                     showStop
@@ -1688,7 +1808,7 @@ function Conversation({
                           : 'Send message'
                   }
                 >
-                  <span className="sr-only">
+                  <span>
                     {showStop
                       ? command.isPending
                         ? 'Stopping…'
@@ -1701,15 +1821,10 @@ function Conversation({
                             ? 'Queue'
                             : 'Send'}
                   </span>
-                  {showStop ? (
-                    <Square size={20} fill="currentColor" aria-hidden="true" />
-                  ) : (
-                    <ArrowUp size={22} aria-hidden="true" />
-                  )}
                 </button>
-              </div>
+                            </div>
             </form>
-            <ComposerStatus session={session} />
+            {composerStatus.dialog}
           </>
         ) : (
           <div className="readonly-note">
@@ -1794,6 +1909,7 @@ function Conversation({
             {send.error.message}
           </p>
         )}
+        <div className="wb-delivery">
         <p className="composer-footer" role="status">
           {pending.length > 0
             ? 'Answer the question above to continue.'
@@ -1810,6 +1926,10 @@ function Conversation({
                   ? 'Chat control is waiting for a verified connection.'
                   : '')}
         </p>
+        <span className="wb-spacer" />
+        {session.capabilities.queueTask && <span className="wb-desktoponly">Enter to send · Shift Enter for new line</span>}
+        </div>
+        </div>
       </div>
     </MediaPreviewProvider>
   );
@@ -1985,8 +2105,20 @@ function EventCard({ event, deliveryLabel }: { event: Event; deliveryLabel?: str
       <article
         className={`message ${event.kind === 'user.message' ? 'user-message' : 'assistant-message'}`}
       >
-        <div className="message-author">
-          {event.kind === 'user.message' ? 'You' : 'Agent'}
+        <div className="message-author wb-msgmeta">
+          <span
+            className={`wb-avatar ${event.kind === 'user.message' ? '' : 'agent'}`}
+            aria-hidden="true"
+          >
+            {event.kind === 'user.message' ? 'Y' : 'A'}
+          </span>
+          <strong>{event.kind === 'user.message' ? 'You' : 'Agent'}</strong>
+          <time dateTime={event.timestamp}>
+            {new Date(event.timestamp).toLocaleTimeString([], {
+              hour: 'numeric',
+              minute: '2-digit',
+            })}
+          </time>
           {event.kind === 'assistant.delta' && <span className="streaming-label">Writing…</span>}
         </div>
         <div className="message-content">
@@ -2026,12 +2158,6 @@ function EventCard({ event, deliveryLabel }: { event: Event; deliveryLabel?: str
           </button>
           {copyError && <span role="status">{copyError}</span>}
           {deliveryLabel && <span>{deliveryLabel}</span>}
-          <time dateTime={event.timestamp}>
-            {new Date(event.timestamp).toLocaleTimeString([], {
-              hour: 'numeric',
-              minute: '2-digit',
-            })}
-          </time>
         </div>
       </article>
     );
@@ -2636,7 +2762,7 @@ function SettingsView({ admin, back }: { admin: boolean; back: () => void }) {
   const [notifications, setNotifications] = useState(
     localStorage.getItem('relay-notifications') === 'on',
   );
-  const [theme, setTheme] = useState(localStorage.getItem('relay-theme') ?? 'system');
+  const [theme, setTheme] = useState(localStorage.getItem('relay-theme') ?? 'workbench');
   const [accent, setAccent] = useState(localStorage.getItem('relay-accent') ?? 'teal');
   const [revoke, setRevoke] = useState<string>();
   const mutation = useMutation({
@@ -2693,6 +2819,7 @@ function SettingsView({ admin, back }: { admin: boolean; back: () => void }) {
           <label>
             Theme
             <select aria-label="Theme" value={theme} onChange={(e) => setTheme(e.target.value)}>
+              <option value="workbench">Workbench Dark</option>
               <option value="system">System</option>
               <option value="light">Light</option>
               <option value="dark">Dark</option>

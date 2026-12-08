@@ -20,7 +20,7 @@ function provision(sessionId: string, key: string) {
   return promise;
 }
 export function WorkbenchTerminal({ session, hide }: { session: SessionView; hide: () => void }) {
-  const [height, setHeight] = useState(340);
+  const [height, setHeight] = useState(260);
   const context = terminalContext(session);
   const key = context && terminalContextKey(context);
   const section = useRef<HTMLElement>(null);
@@ -34,12 +34,12 @@ export function WorkbenchTerminal({ session, hide }: { session: SessionView; hid
     observer.observe(node);
     return () => { observer.disconnect(); pane.style.removeProperty('--workbench-terminal-height'); };
   }, []);
-  return <section ref={section} className="workbench-terminal" aria-label="Project terminal" style={{height:`min(${height}px,75%)`}}>
+  return <section ref={section} className="workbench-terminal wb-terminal" aria-label="Project terminal" style={{height:`min(${height}px,80%)`}}>
     <div className="workbench-terminal-resize" role="separator" tabIndex={0} aria-label="Resize terminal" aria-orientation="horizontal" aria-valuemin={160} aria-valuemax={800} aria-valuenow={height}
       onKeyDown={e=>{if(e.key==='ArrowUp'||e.key==='ArrowDown'){e.preventDefault();setHeight(h=>Math.max(160,Math.min(800,h+(e.key==='ArrowUp'?20:-20))));}}}
       onPointerDown={e=>e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId)){const bottom=e.currentTarget.parentElement?.getBoundingClientRect().bottom??window.innerHeight;setHeight(Math.max(160,Math.min(800,bottom-e.clientY)));}}} onPointerUp={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);}}/>
-    <header><strong>Terminal · {sessionLabel(session)}</strong><code title={session.cwd}>{session.hostId} · {session.cwd || 'CWD unavailable'}</code>
-      <button type="button" aria-label="Hide terminal" onClick={hide}><X size={18}/></button></header>
+    <header className="wb-termhead"><strong>Terminal · {sessionLabel(session)}</strong><code title={session.cwd}>{session.hostId} · {session.cwd || 'CWD unavailable'}</code><span className="wb-spacer"/>
+      <button type="button" className="wb-icon" aria-label="Hide terminal" onClick={hide}><X size={15}/></button></header>
     {key ? <TerminalConnection key={key} sessionId={session.id} contextKey={key}/> : <p>Native working directory unavailable. No shell was opened.</p>}
   </section>;
 }

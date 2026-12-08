@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import { Plus, X } from 'lucide-react';
+import { dotTone, projectName } from './WorkbenchShell.tsx';
 import type { SessionView } from '@harnessrc/protocol';
 import { sessionLabel } from './SessionActions.tsx';
 
@@ -20,30 +21,32 @@ export function useWorkspaceTabs(activeId?: string) {
   return { ids, setIds };
 }
 
-export function WorkspaceTabs({ ids, sessions, activeId, select, close }: {
+export function WorkspaceTabs({ ids, sessions, activeId, select, close, add }: {
   ids: string[];
   sessions: SessionView[];
   activeId?: string;
   select: (id: string) => void;
   close: (id: string) => void;
+  add?: () => void;
 }) {
   const open = [...new Set([...ids, ...(activeId ? [activeId] : [])])]
     .map((id) => sessions.find((s) => s.id === id))
     .filter((s): s is SessionView => !!s);
   return (
-    <nav className="workbench-tabs" aria-label="Open conversations">
+    <nav className="wb-tabs" aria-label="Open conversations">
       {open.map((s) => (
-        <div className="workbench-tab" key={s.id} data-selected={s.id === activeId}>
-          <button type="button" className="workbench-tab-label" title={s.hostId + ' · ' + s.cwd}
+        <div className={'wb-tab' + (s.id === activeId ? ' active' : '')} key={s.id} data-selected={s.id === activeId}>
+          <button type="button" className="wb-tab-label" title={s.hostId + ' · ' + s.cwd}
             aria-current={s.id === activeId ? 'page' : undefined}
             onClick={() => select(s.id)}>
-            <span className={'agent-dot ' + s.status} aria-hidden="true" />
-            <span>{sessionLabel(s)}</span>
+            <span className={'wb-dot ' + dotTone(s)} aria-hidden="true" />
+            <span>{projectName(s)} / {sessionLabel(s)}</span>
           </button>
-          <button type="button" className="workbench-tab-close" aria-label={'Close tab ' + sessionLabel(s)}
-            onClick={() => close(s.id)}><X size={14} /></button>
+          <button type="button" className="wb-tab-close" aria-label={'Close tab ' + sessionLabel(s)}
+            onClick={() => close(s.id)}><X size={13} /></button>
         </div>
       ))}
+      {add && <button type="button" className="wb-tab-add" aria-label="Open another conversation" title="Open another conversation" onClick={add}><Plus size={14} /></button>}
     </nav>
   );
 }

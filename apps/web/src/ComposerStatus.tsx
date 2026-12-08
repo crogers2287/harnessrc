@@ -21,7 +21,8 @@ const number = (n?: number) =>
   n === undefined
     ? 'Not reported'
     : Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(n);
-export function ComposerStatus({ session }: { session: SessionView }) {
+/** Native session settings, split so the Workbench composer can place each control like the prototype. */
+export function useComposerStatus(session: SessionView) {
   const query = useQueryClient();
   const [panel, setPanel] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
@@ -66,37 +67,76 @@ export function ComposerStatus({ session }: { session: SessionView }) {
   const selected = models.data?.groups
     .find((g) => g.id === current?.provider)
     ?.models.find((m) => m.id === current?.model);
-  return (
+  const fraction =
+    usage.data?.supported && usage.data.contextUsed && usage.data.contextWindow
+      ? Math.min(1, usage.data.contextUsed / usage.data.contextWindow)
+      : 0;
+  const usageButton = (
+    <button
+      type="button"
+      className="wb-context-usage"
+      onClick={() => setPanel('usage')}
+      aria-label="Token usage"
+    >
+      <span className="wb-contextbar" aria-hidden="true">
+        <i style={{ width: `${Math.round(fraction * 100)}%` }} />
+      </span>
+      <span>
+        {usage.data?.supported
+          ? `${number(usage.data.contextUsed ?? usage.data.total)}${usage.data.contextWindow ? ` / ${number(usage.data.contextWindow)}` : ''} tokens`
+          : 'Tokens'}
+      </span>
+    </button>
+  );
+  const modelButton = (
+    <button
+      type="button"
+      className="wb-composer-select"
+      onClick={() => setPanel('model')}
+      aria-label="Quick model settings"
+      title={current?.model || session.model}
+    >
+      <span>{current?.model || session.model || 'Model'}</span>
+    </button>
+  );
+  const thinkingButton = (
+    <button
+      type="button"
+      className="wb-composer-select"
+      onClick={() => setPanel('thinking')}
+      aria-label="Quick thinking settings"
+    >
+      <span>
+        {current?.reasoningEffort
+          ? `Think: ${current.reasoningEffort}`
+          : selected?.reasoningEfforts?.length
+            ? 'Think: Default'
+            : 'Think'}
+      </span>
+    </button>
+  );
+  const permissionsButton = (
+    <button
+      type="button"
+      className="wb-context-button"
+      onClick={() => setPanel('permissions')}
+      aria-label="Quick permission settings"
+    >
+      {permissions.data?.currentName || permissions.data?.current || 'Permissions'}
+    </button>
+  );
+  const modeButton = mode.data?.supported ? (
+    <button
+      type="button"
+      className="wb-context-button"
+      onClick={() => setPanel('mode')}
+      aria-label="Quick agent mode"
+    >
+      Mode: {mode.data.currentName || mode.data.current}
+    </button>
+  ) : null;
+  const dialogNode = (
     <>
-      <div className="composer-status" aria-label="Native session settings">
-        <button onClick={() => setPanel('usage')} aria-label="Token usage">
-          {usage.data?.supported
-            ? `${number(usage.data.contextUsed ?? usage.data.total)}${usage.data.contextWindow ? ` / ${number(usage.data.contextWindow)}` : ''} tokens`
-            : 'Tokens'}
-        </button>
-        <button
-          onClick={() => setPanel('model')}
-          aria-label="Quick model settings"
-          title={current?.model || session.model}
-        >
-          {current?.model || session.model ? `Model: ${current?.model || session.model}` : 'Model'}
-        </button>
-        <button onClick={() => setPanel('thinking')} aria-label="Quick thinking settings">
-          {current?.reasoningEffort
-            ? `Think: ${current.reasoningEffort}`
-            : selected?.reasoningEfforts?.length
-              ? 'Think: Default'
-              : 'Think'}
-        </button>
-        <button onClick={() => setPanel('permissions')} aria-label="Quick permission settings">
-          {permissions.data?.currentName || permissions.data?.current || 'Permissions'}
-        </button>
-        {mode.data?.supported && (
-          <button onClick={() => setPanel('mode')} aria-label="Quick agent mode">
-            Mode: {mode.data.currentName || mode.data.current}
-          </button>
-        )}
-      </div>
       <dialog
         ref={dialog}
         className="native-settings-dialog"
@@ -185,6 +225,14 @@ export function ComposerStatus({ session }: { session: SessionView }) {
       </dialog>
     </>
   );
+  return {
+    usage: usageButton,
+    model: modelButton,
+    thinking: thinkingButton,
+    permissions: permissionsButton,
+    mode: modeButton,
+    dialog: dialogNode,
+  };
 }
 
 export function ModelControls({

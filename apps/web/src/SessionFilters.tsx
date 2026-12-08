@@ -29,52 +29,39 @@ export function SessionFilters({
   const filtered = value.agent !== 'all' || extra > 0 || !!value.search;
   return (
     <div className="session-filters">
-      <div className="session-scope" role="group" aria-label="Session collection">
-        {(['live', 'history'] as const).map((scope) => (
-          <button
-            key={scope}
-            type="button"
-            aria-pressed={value.scope === scope}
-            onClick={() => update({ scope, status: 'all', host: 'all', cwd: 'all' })}
-          >
-            {scope === 'live' ? 'Live' : 'History'}{' '}
-            <span>{sessions.filter((s) => (scope === 'history') === isSaved(s)).length}</span>
-          </button>
-        ))}
-      </div>
-      <div className="agent-choices" role="group" aria-label="Filter by agent">
-        {['all', ...agents].map((agent) => {
-          const total = scoped.filter((s) => agent === 'all' || s.harness === agent).length;
-          return (
+      <details className="session-filter-options">
+        <summary>
+          <SlidersHorizontal size={13} aria-hidden="true" /> Filters{extra > 0 ? ` (${extra})` : ''}
+        </summary>
+        <div className="session-scope" role="group" aria-label="Session collection">
+          {(['live', 'history'] as const).map((scope) => (
             <button
-              key={agent}
+              key={scope}
               type="button"
-              aria-pressed={value.agent === agent}
-              aria-label={`${agent === 'all' ? 'All agents' : agentLabel(agent)}, ${total} sessions`}
-              onClick={() => update({ agent, status: 'all', host: 'all', cwd: 'all' })}
+              aria-pressed={value.scope === scope}
+              onClick={() => update({ scope, status: 'all', host: 'all', cwd: 'all' })}
             >
-              {agent === 'all' ? 'All' : agentLabel(agent)} <span>{total}</span>
+              {scope === 'live' ? 'Live' : 'History'}{' '}
+              <span>{sessions.filter((s) => (scope === 'history') === isSaved(s)).length}</span>
             </button>
-          );
-        })}
-      </div>
-      <div className="filter-summary">
-        <span role="status">
-          {count} {value.scope === 'history' ? 'saved' : 'live'} session{count === 1 ? '' : 's'}
-        </span>
-        {filtered && (
-          <button
-            type="button"
-            aria-label="Clear session filters"
-            onClick={() => onChange({ ...defaultFilters, scope: value.scope })}
-          >
-            <X size={16} /> Clear
-          </button>
-        )}
-        <details className="session-filter-options">
-          <summary>
-            <SlidersHorizontal size={17} /> Filters{extra > 0 ? ` (${extra})` : ''}
-          </summary>
+          ))}
+        </div>
+        <div className="agent-choices" role="group" aria-label="Filter by agent">
+          {['all', ...agents].map((agent) => {
+            const total = scoped.filter((s) => agent === 'all' || s.harness === agent).length;
+            return (
+              <button
+                key={agent}
+                type="button"
+                aria-pressed={value.agent === agent}
+                aria-label={`${agent === 'all' ? 'All agents' : agentLabel(agent)}, ${total} sessions`}
+                onClick={() => update({ agent, status: 'all', host: 'all', cwd: 'all' })}
+              >
+                {agent === 'all' ? 'All' : agentLabel(agent)} <span>{total}</span>
+              </button>
+            );
+          })}
+        </div>
           <div className="session-filter-fields">
             <label>
               Status
@@ -138,7 +125,20 @@ export function SessionFilters({
               Group by directory
             </label>
           </div>
-        </details>
+      </details>
+      <div className="filter-summary">
+        <span role="status">
+          {count} {value.scope === 'history' ? 'saved' : 'live'} session{count === 1 ? '' : 's'}
+        </span>
+        {filtered && (
+          <button
+            type="button"
+            aria-label="Clear session filters"
+            onClick={() => onChange({ ...defaultFilters, scope: value.scope })}
+          >
+            <X size={13} /> Clear
+          </button>
+        )}
       </div>
     </div>
   );

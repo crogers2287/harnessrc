@@ -1,4 +1,11 @@
 @import 'tailwindcss';
+/* Legacy styles live in cascade layers so the unlayered Workbench shell (workbench.css) always wins. */
+@layer openui, legacy;
+@import '@openuidev/react-ui/defaults.css' layer(openui);
+@import '@openuidev/react-ui/styles/button.css' layer(openui);
+@import '@openuidev/react-ui/styles/iconButton.css' layer(openui);
+@import '@openuidev/react-ui/styles/textArea.css' layer(openui);
+@layer legacy {
 :root {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   color: var(--text);
@@ -5056,3 +5063,4 @@ body,
     gap: 12px;
   }
 }
+} /* @layer legacy */
