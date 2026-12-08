@@ -11,7 +11,7 @@ import {
 } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight, Download, Maximize, Share2, X, ZoomIn, ZoomOut } from 'lucide-react';
-import { downloadAttachment, downloadNativeFile } from '@harnessrc/client-sdk';
+import { downloadAttachment, downloadNativeFile, downloadWorkbenchFile } from '@harnessrc/client-sdk';
 import { conversationImages, type GalleryEntry, type GalleryEvent } from './gallery.ts';
 import { shareFile } from './NativeMedia.tsx';
 
@@ -67,14 +67,18 @@ function useGalleryBlob(entry: GalleryEntry | undefined) {
   const queryKey = entry
     ? entry.kind === 'native'
       ? ['native-media', entry.sessionId, entry.eventId, entry.index]
-      : ['attachment', entry.sessionId, entry.attachmentId]
+      : entry.kind === 'attachment'
+        ? ['attachment', entry.sessionId, entry.attachmentId]
+        : ['workbench-file', entry.sessionId, entry.context, entry.relative]
     : ['gallery', 'idle'];
   return useQuery({
     queryKey,
     queryFn: () =>
       entry!.kind === 'native'
         ? downloadNativeFile(entry!.sessionId, entry!.eventId, entry!.index)
-        : downloadAttachment(entry!.sessionId, entry!.attachmentId),
+        : entry!.kind === 'attachment'
+          ? downloadAttachment(entry!.sessionId, entry!.attachmentId)
+          : downloadWorkbenchFile(entry!.sessionId, entry!.relative, entry!.context),
     enabled: !!entry,
     staleTime: Infinity,
     retry: false,
@@ -97,6 +101,76 @@ function StripThumb({ entry }: { entry: GalleryEntry }) {
     return () => URL.revokeObjectURL(value);
   }, [query.data]);
   return url ? <img className="gallery-thumb" src={url} alt="" draggable={false} /> : null;
+}
+
+/** One button slot (64px thumb + 6px gap): thumbnails load within this distance of the
+ * visible strip, so opening a long conversation never downloads every full image. */
+const THUMB_SLOT_PX = 70;
+
+function GalleryStrip({
+  list,
+  index,
+  onSelect,
+}: {
+  list: GalleryEntry[];
+  index: number;
+  onSelect: (next: number) => void;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
+  const [near, setNear] = useState<ReadonlySet<number>>(() => new Set());
+  useEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setNear(new Set(list.map((_, i) => i)));
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        setNear((current) => {
+          const next = new Set(current);
+          let changed = false;
+          for (const item of entries) {
+            const i = Number((item.target as HTMLElement).dataset.index);
+            if (item.isIntersecting && !next.has(i)) {
+              next.add(i);
+              changed = true;
+            } else if (!item.isIntersecting && next.has(i)) {
+              next.delete(i);
+              changed = true;
+            }
+          }
+          return changed ? next : current;
+        });
+      },
+      { root: el, rootMargin: `0px ${THUMB_SLOT_PX}px 0px ${THUMB_SLOT_PX}px` },
+    );
+    for (const button of buttons.current) if (button) observer.observe(button);
+    return () => observer.disconnect();
+  }, [list]);
+  useEffect(() => {
+    buttons.current[index]?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  }, [index]);
+  return (
+    <div className="gallery-strip" ref={root} aria-label="Image thumbnails">
+      {list.map((item, i) => (
+        <button
+          key={item.key}
+          ref={(el) => {
+            buttons.current[i] = el;
+          }}
+          type="button"
+          data-index={i}
+          aria-label={`Show image ${i + 1}`}
+          aria-current={i === index ? 'true' : undefined}
+          onClick={() => onSelect(i)}
+        >
+          {near.has(i) ? <StripThumb entry={item} /> : null}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 type Gesture =
@@ -131,6 +205,15 @@ function GalleryViewer({
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<Point>({ x: 0, y: 0 });
   const [shareError, setShareError] = useState('');
+  // ≥600px keeps every control in the header row; below that the nav/zoom group moves to a
+  // compact toolbar between the stage and the strip so the header stays one line.
+  const [wide, setWide] = useState(() => matchMedia('(min-width: 600px)').matches);
+  useEffect(() => {
+    const media = matchMedia('(min-width: 600px)');
+    const update = () => setWide(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
   const entry = view?.list[index];
 
   // Sync transform state during render (not in an effect) so the first committed frame of a
@@ -231,6 +314,9 @@ function GalleryViewer({
 
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    // Buttons inside the stage (Retry in the error state) must keep their native click:
+    // pointer capture would retarget the click event to the stage.
+    if (e.target instanceof Element && e.target.closest('button')) return;
     stageRef.current?.setPointerCapture(e.pointerId);
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const count = pointers.current.size;
@@ -410,6 +496,25 @@ function GalleryViewer({
 
   if (!view || !entry) return null;
   const last = view.list.length - 1;
+  const navButtons = (
+    <>
+      <button type="button" className="gallery-button" aria-label="Previous image" disabled={index === 0} onClick={() => select(index - 1)}>
+        <ChevronLeft size={22} aria-hidden="true" />
+      </button>
+      <button type="button" className="gallery-button" aria-label="Zoom out" onClick={() => zoomBy(1 / 1.25)}>
+        <ZoomOut size={22} aria-hidden="true" />
+      </button>
+      <button type="button" className="gallery-button" aria-label="Reset zoom" onClick={() => apply(1, { x: 0, y: 0 })}>
+        <Maximize size={22} aria-hidden="true" />
+      </button>
+      <button type="button" className="gallery-button" aria-label="Zoom in" onClick={() => zoomBy(1.25)}>
+        <ZoomIn size={22} aria-hidden="true" />
+      </button>
+      <button type="button" className="gallery-button" aria-label="Next image" disabled={index === last} onClick={() => select(index + 1)}>
+        <ChevronRight size={22} aria-hidden="true" />
+      </button>
+    </>
+  );
   return (
     <>
       {index > 0 && <GalleryPreload key={view.list[index - 1].key} entry={view.list[index - 1]} />}
@@ -429,21 +534,7 @@ function GalleryViewer({
             {index + 1} / {view.list.length}
           </span>
           <span className="gallery-spacer" />
-          <button type="button" className="gallery-button" aria-label="Previous image" disabled={index === 0} onClick={() => select(index - 1)}>
-            <ChevronLeft size={22} aria-hidden="true" />
-          </button>
-          <button type="button" className="gallery-button" aria-label="Next image" disabled={index === last} onClick={() => select(index + 1)}>
-            <ChevronRight size={22} aria-hidden="true" />
-          </button>
-          <button type="button" className="gallery-button" aria-label="Zoom out" onClick={() => zoomBy(1 / 1.25)}>
-            <ZoomOut size={22} aria-hidden="true" />
-          </button>
-          <button type="button" className="gallery-button" aria-label="Reset zoom" onClick={() => apply(1, { x: 0, y: 0 })}>
-            <Maximize size={22} aria-hidden="true" />
-          </button>
-          <button type="button" className="gallery-button" aria-label="Zoom in" onClick={() => zoomBy(1.25)}>
-            <ZoomIn size={22} aria-hidden="true" />
-          </button>
+          {wide && <span className="gallery-navgroup">{navButtons}</span>}
           <button type="button" className="gallery-button" aria-label="Download image" onClick={() => void download()}>
             <Download size={22} aria-hidden="true" />
           </button>
@@ -495,20 +586,9 @@ function GalleryViewer({
             </p>
           )}
         </div>
+        {!wide && <div className="gallery-toolbar">{navButtons}</div>}
         {view.list.length > 1 && (
-          <div className="gallery-strip" aria-label="Image thumbnails">
-            {view.list.map((item, i) => (
-              <button
-                key={item.key}
-                type="button"
-                aria-label={`Show image ${i + 1}`}
-                aria-current={i === index ? 'true' : undefined}
-                onClick={() => select(i)}
-              >
-                <StripThumb entry={item} />
-              </button>
-            ))}
-          </div>
+          <GalleryStrip list={view.list} index={index} onSelect={select} />
         )}
       </dialog>
     </>

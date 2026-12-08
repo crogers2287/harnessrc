@@ -11,13 +11,24 @@ export type GalleryEntry =
       title: string;
     }
   | {
-      key: string;
       kind: 'attachment';
+      key: string;
       sessionId: string;
       attachmentId: string;
       name: string;
       title: string;
       mime: string;
+    }
+  /** Workbench Files-tab images. Never produced by `conversationImages`; callers open them
+   * through the fallback path so the viewer stays a one-item gallery. */
+  | {
+      kind: 'workspace';
+      key: string;
+      sessionId: string;
+      relative: string;
+      context: string;
+      name: string;
+      title: string;
     };
 
 /** Structural event shape the gallery needs. `kind` is widened to string so callers (and the

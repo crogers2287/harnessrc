@@ -79,9 +79,87 @@ was 60 passed / 8 failed, so this phase fixed its two image-related reds and add
   this environment (no image input available); the automated contract checks in
   `gallery.spec.ts` (nothing scrolls, controls present, no slider) cover the structure, and the
   spec assigns the themed screenshot review to the reviewer.
-- Workspace-file images (workbench **Files** tab) keep the generic document-preview message —
-  the gallery has no entry kind for `downloadWorkbenchFile` bytes. Follow-up candidate.
+- ~~Workspace-file images (workbench **Files** tab) keep the generic document-preview message~~ —
+  resolved in the P1 fixes below via the `workspace` entry kind.
 - The six baseline-red `mobile.spec.ts` tests unrelated to images (Steer draft, notifications,
   close request, Stop confirmation, helper drawer, goals) remain red; they failed before this
   phase and are outside the P1 filter.
 - Android-side gallery (P2+) untouched, as specified.
+
+## P1 fixes
+
+Reviewer re-review of `8b22f62` (validator passing, owned files intact) requested three fixes.
+All three are implemented, the phase validator re-passes, and the new assertions live in
+`tests/e2e/gallery-lazy.spec.ts` (own file, not reviewer-owned, not part of the validator).
+
+### 1. Lazy strip thumbnails
+
+`GalleryStrip` (new in `ImageGallery.tsx`) replaces the eager inline filmstrip. Every strip
+button is observed by one `IntersectionObserver` whose `root` is the `.gallery-strip` element and
+whose `rootMargin` is `0px 70px` — one button slot (64px thumb + 6px gap) beyond the visible
+area. A button fetches and renders its `StripThumb` only while it is inside that window; leaving
+the window unmounts the thumb (React Query keeps the bytes, `staleTime: Infinity`, so scrolling
+back is instant and never refetches). The selected thumb scrolls into view with
+`scrollIntoView({ inline: 'nearest', block: 'nearest' })` whenever `index` changes. The ±1
+neighbour `GalleryPreload` is unchanged.
+
+Measured with the new e2e test (390×844, 40 seeded images, opened at image 1): **6 media
+requests**, versus 39 for the eager strip — well under the required `< 12`. The test seeds the 39
+non-entry images as `tool.invocation` events and hides them from the transcript with the
+`activity: 'responses'` preference, so every counted `/media/` request is the viewer's own (the
+test asserts the pre-open count is exactly 0).
+
+### 2. Files-tab images open the gallery
+
+`GalleryEntry` gained a third kind:
+`{ kind: 'workspace'; key: 'workspace:${context}:${relative}'; sessionId; relative; context; name; title }`.
+`useGalleryBlob` fetches it through the existing `downloadWorkbenchFile(sessionId, relative, context)`
+under a `['workbench-file', …]` key. `conversationImages` is untouched — it never emits workspace
+entries, so the reviewer unit test passes unmodified. `WorkbenchFiles` now passes an
+`onPreviewImage` to `FileActions` for image rows only; the click calls
+`open(key, fallbackEntry)`, and since the key is never in the conversation list it opens through
+the fallback path as a one-item gallery. The e2e test routes the workbench-file APIs, opens
+Workbench → Files, previews `photo.png`, and asserts the `Image viewer` opens at `1 / 1` with the
+image loaded and no filmstrip.
+
+### 3. Phone toolbar
+
+Below 600px the header wraps to two rows. The viewer now reads `matchMedia('(min-width: 600px)')`:
+at ≥600px the Previous/Zoom-out/Reset/Zoom-in/Next group renders in the header (`.gallery-navgroup`)
+as before; below 600px the same five buttons render into a single compact `.gallery-toolbar` row
+between the stage and the strip, and the header keeps only title, counter, Download, Share and
+Close on one line. The buttons, their `aria-label`s and 44px targets are identical in both places —
+only one group is ever in the DOM, so no duplicate accessible names. The lazy-strip e2e test
+asserts at 390px that the header is a single row (<70px tall), that `Previous image` is absent from
+the header but present in the toolbar, and that the toolbar is visible. `gallery.spec.ts` (phone +
+desktop) still passes unmodified.
+
+### 4. Share-error, Retry and focus restore confirmed
+
+Verified by the third `gallery-lazy.spec.ts` test at 390×844, after all three fixes:
+
+- **Retry** — the attachment route is failed with a 500, the viewer opens in its error state
+  (`role="alert"` "This image could not be loaded." + Retry). Fixing the route and clicking Retry
+  refetches in place: `img.gallery-image` appears and the alert clears. This exposed a real bug —
+  the stage's `setPointerCapture` was retargeting the click away from the Retry button, so Retry
+  did nothing; `onPointerDown` now ignores pointerdowns that land on a `button`, and the trace
+  confirms the recovery request fires.
+- **Share-error alert** — `navigator.canShare`/`share` are stubbed to reject; clicking Share image
+  shows the `.gallery-share-error` alert ("Sharing failed. Download the image to share it.")
+  instead of failing silently.
+- **Focus restore** — closing the viewer returns focus to the thumbnail that opened it
+  (`expect(thumb).toBeFocused()`), which still holds after the toolbar move.
+
+### Validator re-run (verbatim)
+
+```
+== validate-phase P1 @ 8b22f62 2026-12-08T14:49:46Z
+PASS  typecheck (13s)
+PASS  lint (6s)
+PASS  unit tests (26s)
+PASS  web build (22s)
+PASS  e2e: gallery (15s)
+PASS  e2e: image, clipboard, attachment flows (22s)
+PASS  e2e: workbench shell (10s)
+RESULT: PASS
+```

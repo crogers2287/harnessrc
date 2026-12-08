@@ -2174,6 +2174,23 @@ body {
   color: var(--wb-subtle);
   cursor: default;
 }
+/* ≥600px: the nav/zoom group rides in the header row. Below 600px React renders the same
+   buttons into .gallery-toolbar between the stage and the strip instead. */
+.image-gallery .gallery-navgroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.image-gallery .gallery-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 2px 8px;
+  border-top: 1px solid var(--wb-line);
+  background: var(--wb-panel);
+  overflow: hidden;
+}
 .image-gallery .gallery-stage {
   position: relative;
   flex: 1 1 auto;

@@ -70,14 +70,14 @@ Repairs are minimal and keep every surviving assertion's intent:
   document preview. Optional — `WorkbenchFiles` call sites are unchanged.
 - `playwright.config.ts`: see item 1.
 
-### 5. Workspace-file images fall back to the document-preview message
+### 5. Workspace-file images — RESOLVED in the P1 fixes
 
-`MediaPreviewProvider` keeps text/PDF/HTML per the spec, so its image branch is gone. Images in
-the workbench **Files** tab (workspace files, not conversation events) have no gallery entry —
-their bytes come from `downloadWorkbenchFile`, which the viewer's query keys cannot fetch — so
-"Preview file" there now lands on the existing "Download this document to open it in your
-preferred app." branch. No test or spec covers that path. A follow-up could give the gallery a
-third entry kind for workspace files.
+Originally: `MediaPreviewProvider` keeps text/PDF/HTML per the spec, so its image branch was
+removed, and images in the workbench **Files** tab fell back to "Download this document to open
+it in your preferred app." The reviewer's P1 re-review required the gallery there instead.
+Resolved: `GalleryEntry` gained a `workspace` kind (fetched through `downloadWorkbenchFile`),
+`conversationImages` is unchanged, and `WorkbenchFiles` opens image rows through the fallback
+one-item gallery. See `PROGRESS.md` "P1 fixes" item 2.
 
 ### 6. Subagent views use the fallback gallery
 
