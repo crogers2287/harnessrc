@@ -8,6 +8,11 @@ export class ApiError extends Error {
   }
 }
 let transportOrigin = '';
+export function websocketUrl(path: string) {
+  const url = new URL(path, transportOrigin || location.origin);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  return url.href;
+}
 export async function selectTransport() {
   try {
     const config = await fetch('/api/connection', { signal: AbortSignal.timeout(3000) }).then((r) =>
@@ -272,4 +277,27 @@ export async function downloadResource(path: string): Promise<{ blob: Blob; name
       .map((c) => (c === '/' || c === '\\' || c.charCodeAt(0) < 32 ? '_' : c))
       .join(''),
   };
+}
+
+/** Dedicated project filesystem transfer. The gateway derives the root from session identity. */
+export async function downloadWorkbenchFile(sessionId: string, relative: string, context: string): Promise<Blob> {
+  const route = '/api/sessions/' + encodeURIComponent(sessionId) + '/workbench-file?' + new URLSearchParams({relative, context});
+  const send = () => fetch(transportOrigin + route, { credentials: transportOrigin ? 'omit' : 'same-origin', signal: AbortSignal.timeout(35000) });
+  let response = await send();
+  if (response.status === 401) { await api('/api/auth/refresh',{method:'POST'}); response = await send(); }
+  if (!response.ok) throw new Error('Project file unavailable or outside the permitted directory');
+  return response.blob();
+}
+export async function uploadWorkbenchFile(sessionId: string, relative: string, context: string, file: File) {
+  const route = '/api/sessions/' + encodeURIComponent(sessionId) + '/workbench-file?' + new URLSearchParams({relative, context});
+  const response = await fetch(transportOrigin+route, {
+    method:'POST',credentials:transportOrigin?'omit':'same-origin',signal:AbortSignal.timeout(120000),
+    headers:{'Content-Type':'application/octet-stream','X-RC-Request':'1'},body:file,
+  });
+  const body=await response.json();
+  if(!response.ok)throw new ApiError(response.status,body.error??'Upload failed');
+  return body as {uploaded:boolean;relative:string};
+}
+export function artifactPreviewUrl(sessionId: string, fileId: string) {
+  return transportOrigin+'/api/sessions/'+encodeURIComponent(sessionId)+'/workbench-html/'+encodeURIComponent(fileId);
 }

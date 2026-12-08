@@ -134,9 +134,17 @@ test('Codex canonical rollout avoids duplicate event_msg conversation entries', 
   );
 });
 test('Codex interruption emits a terminal turn event instead of leaving tools active', () => {
-  const [event] = normalizeCodex({ type: 'event_msg', payload: {
-    type: 'turn_aborted', turn_id: 'stopped-turn', reason: 'interrupted',
-  } }, 4);
+  const [event] = normalizeCodex(
+    {
+      type: 'event_msg',
+      payload: {
+        type: 'turn_aborted',
+        turn_id: 'stopped-turn',
+        reason: 'interrupted',
+      },
+    },
+    4,
+  );
   assert.equal(event.kind, 'turn.completed');
   assert.equal(event.data.turnId, 'stopped-turn');
   assert.equal(event.data.status, 'interrupted');
@@ -531,4 +539,25 @@ test('subscription reconnect reconciles an authoritative snapshot', async () => 
   } finally {
     await f.close();
   }
+});
+
+test('Codex send_message_to_user updates show in chat, not only activity', () => {
+  const call = (name: string, args: string) =>
+    normalizeCodex(
+      {
+        timestamp: '2026-12-07T19:00:00Z',
+        type: 'response_item',
+        payload: { type: 'function_call', name, call_id: 'c1', arguments: args },
+      },
+      0,
+    );
+  const [update] = call(
+    'send_message_to_user_async',
+    JSON.stringify({ message: 'Found the bottleneck.' }),
+  );
+  assert.equal(update.kind, 'assistant.message');
+  assert.equal((update.data as any).text, 'Found the bottleneck.');
+  assert.equal(call('send_message_to_user', '{"message":"Done."}')[0].kind, 'assistant.message');
+  assert.equal(call('send_message_to_user_async', 'not json')[0].kind, 'tool.invocation');
+  assert.equal(call('exec', '{"cmd":"ls"}')[0].kind, 'tool.invocation');
 });

@@ -13,6 +13,16 @@ fun mediaType(path: String): String = when {
 }
 fun conversationFiles(kind: String, body: JSONObject): List<JSONObject> {
     fun valid(path: String) = path.startsWith('/') && !path.startsWith("//") && !path.contains('\u0000')
+    if (kind == "tool.invocation") {
+        if (!Regex("^(read|view_image|view)$", RegexOption.IGNORE_CASE).matches(body.str("tool"))) return emptyList()
+        val input = when (val raw = body.opt("input")) {
+            is JSONObject -> raw
+            is String -> runCatching { JSONObject(raw) }.getOrNull() ?: return emptyList()
+            else -> return emptyList()
+        }
+        val path = listOf("file_path", "path", "image_path").firstNotNullOfOrNull { (input.opt(it) as? String) } ?: return emptyList()
+        return if (valid(path) && mediaType(path) in listOf("image", "video")) listOf(json("path" to path, "description" to "")) else emptyList()
+    }
     if (kind == "artifact.created") return body.rows("nativeFiles").filter { valid(it.str("path")) }.take(32)
     if (kind != "assistant.message") return emptyList()
     val text = body.str("text").replace(Regex("```[^\\n]*\\n[\\s\\S]*?```"), "")

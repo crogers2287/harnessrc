@@ -38,8 +38,8 @@ class RelayApi(var base: String = DEFAULT_ENDPOINT, var tailnetIp: String = "") 
             .header("X-RC-Request", "1")
             .header("Origin", base.trimEnd('/'))
 
-    suspend fun execute(request: Request): Response = suspendCancellableCoroutine { continuation ->
-        val call = client.newCall(request)
+    suspend fun execute(request: Request, http: OkHttpClient = client): Response = suspendCancellableCoroutine { continuation ->
+        val call = http.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(
             object : Callback {
@@ -54,13 +54,16 @@ class RelayApi(var base: String = DEFAULT_ENDPOINT, var tailnetIp: String = "") 
         )
     }
 
-    suspend fun api(path: String, method: String = "GET", body: JSONObject? = null, generation: String? = null): JSONObject {
+    suspend fun api(path: String, method: String = "GET", body: JSONObject? = null, generation: String? = null, timeoutSeconds: Long? = null): JSONObject {
         val payload =
             if (method == "GET") null
             else (body?.toString() ?: "{}").toRequestBody("application/json".toMediaType())
         val builder = request(path).method(method, payload)
         if (generation != null) builder.header("X-RC-Generation", generation)
-        return jsonResponse(builder.build())
+        val http = timeoutSeconds?.let {
+            client.newBuilder().readTimeout(it, TimeUnit.SECONDS).callTimeout(it + 5, TimeUnit.SECONDS).build()
+        } ?: client
+        return jsonResponse(builder.build(), http)
     }
 
     suspend fun binary(path: String, bytes: ByteArray): JSONObject =
@@ -70,9 +73,9 @@ class RelayApi(var base: String = DEFAULT_ENDPOINT, var tailnetIp: String = "") 
                 .build()
         )
 
-    private suspend fun jsonResponse(request: Request): JSONObject =
+    private suspend fun jsonResponse(request: Request, http: OkHttpClient = client): JSONObject =
         withContext(Dispatchers.IO) {
-            execute(request).use { response ->
+            execute(request, http).use { response ->
                 val value =
                     runCatching { JSONObject(response.body?.string() ?: "{}") }
                         .getOrElse { JSONObject() }

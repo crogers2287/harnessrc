@@ -241,6 +241,12 @@ data class TaskNotice(
     val details: List<Pair<String, String>>,
 )
 
+/** Claude's compaction continuation is context for the agent, not a message from the user. */
+fun compactNotice(text: String, flagged: Boolean): TaskNotice? =
+    if (flagged || Regex("^\\s*This session is being continued from a previous conversation that ran out of context\\.").containsMatchIn(text))
+        TaskNotice("Context compacted", "Earlier conversation summarized for the agent", listOf("Summary" to text.trim()))
+    else null
+
 /** Only complete, known transport envelopes are interpreted; code examples stay literal. */
 fun taskNotice(text: String): TaskNotice? {
     val match =

@@ -11,7 +11,7 @@ import {
   X,
   RotateCcw,
 } from 'lucide-react';
-import { api, uploadFile, downloadAttachment } from '@harnessrc/client-sdk';
+import { api, uploadFile, downloadAttachment, artifactPreviewUrl } from '@harnessrc/client-sdk';
 export type DraftFile = {
   key: string;
   id?: string;
@@ -259,12 +259,12 @@ export function AttachmentPicker({
             <FilePlus2 size={20} />
             Files
           </button>
-          {pasteError && (
-            <p className="clipboard-error" role="alert">
-              {pasteError}
-            </p>
-          )}
         </div>
+      )}
+      {pasteError && (
+        <p className="clipboard-error" role="alert">
+          {pasteError}
+        </p>
       )}
       <input
         ref={photos}
@@ -391,7 +391,7 @@ export function SentAttachment({
   };
   return (
     <div className="sent-file">
-      <FileActions name={file.name} load={() => downloadAttachment(sessionId, file.id)} />
+      <FileActions name={file.name} load={() => downloadAttachment(sessionId, file.id)} htmlUrl={artifact && /\.html?$/i.test(file.name) ? artifactPreviewUrl(sessionId,file.id) : undefined} />
       {mediaKind(file.name) === 'video' && (
         <video
           controls

@@ -99,7 +99,7 @@ export function SessionDrawer({
       <aside
         ref={panel}
         id="session-drawer"
-        className={`sidebar ${open ? 'drawer-open' : ''} ${drag !== undefined ? 'drawer-dragging' : ''}`}
+        className={`wb-sidebar ${open ? 'drawer-open' : ''} ${drag !== undefined ? 'drawer-dragging' : ''}`}
         role={mobile ? 'dialog' : undefined}
         aria-modal={mobile && visible ? true : undefined}
         aria-label="Sessions"

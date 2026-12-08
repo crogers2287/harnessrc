@@ -120,8 +120,37 @@ test('Claude task notifications with a background-work note render as a rich act
   );
   assert.equal(result.text, 'Agent "Integrate cold read, ticket, fix kkc batch 1" finished');
   assert.equal(result.activity?.title, 'Background task completed');
-  assert.ok(result.activity?.details.some((d) => d.label === 'Note' && d.value.includes('may resume on its own')));
-  assert.ok(result.activity?.details.some((d) => d.label === 'Result' && d.value === 'Waiting for the suite.'));
-  assert.ok(result.activity?.details.some((d) => d.label === 'Usage' && d.value.includes('subagent_tokens: 429083')));
-  assert.ok(result.activity?.details.every((d) => !/<\/?(?:task-notification|note|result|usage|subagent_tokens)>/.test(d.value)));
+  assert.ok(
+    result.activity?.details.some(
+      (d) => d.label === 'Note' && d.value.includes('may resume on its own'),
+    ),
+  );
+  assert.ok(
+    result.activity?.details.some(
+      (d) => d.label === 'Result' && d.value === 'Waiting for the suite.',
+    ),
+  );
+  assert.ok(
+    result.activity?.details.some(
+      (d) => d.label === 'Usage' && d.value.includes('subagent_tokens: 429083'),
+    ),
+  );
+  assert.ok(
+    result.activity?.details.every(
+      (d) => !/<\/?(?:task-notification|note|result|usage|subagent_tokens)>/.test(d.value),
+    ),
+  );
+});
+
+test('a compaction continuation collapses to a context notice; quoting it later does not', () => {
+  const summary =
+    'This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion.\n\nSummary: built Stage 1.';
+  const flagged = presentUserMessage('Summary: built Stage 1.', true);
+  assert.equal(flagged.activity?.title, 'Context compacted');
+  const detected = presentUserMessage(summary);
+  assert.equal(detected.activity?.title, 'Context compacted');
+  assert.equal(detected.activity?.details[0].value, summary);
+  const quoted =
+    'Why did it say "This session is being continued from a previous conversation that ran out of context."?';
+  assert.deepEqual(presentUserMessage(quoted), { text: quoted });
 });

@@ -69,3 +69,15 @@ test('model replay backfills existing sessions and cannot overwrite a newer nati
     store.close();
   }
 });
+
+test('Claude compaction summaries carry a compactSummary flag', () => {
+  const [event] = normalizeClaude({
+    uuid: 'c1',
+    type: 'user',
+    isCompactSummary: true,
+    timestamp: '2026-11-18T00:00:00.000Z',
+    message: { role: 'user', content: 'This session is being continued...' },
+  });
+  assert.equal(event.kind, 'user.message');
+  assert.equal(event.data.compactSummary, true);
+});

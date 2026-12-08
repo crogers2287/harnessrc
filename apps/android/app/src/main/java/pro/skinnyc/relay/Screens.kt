@@ -940,6 +940,11 @@ fun LaunchScreen(vm: RelayModel, showSessions: () -> Unit = {}, back: () -> Unit
         runCatching { JSONObject(launchPrefs.getString("launch.pending:${vm.api.base}", "{}")!!) }
             .getOrDefault(JSONObject())
     }
+    // A handoff from "Continue in another harness" prefills folder, name and prompt.
+    val draft = remember {
+        runCatching { JSONObject(launchPrefs.getString("launch.draft:${vm.api.base}", "{}")!!) }
+            .getOrDefault(JSONObject())
+    }
     var profiles by remember { mutableStateOf(listOf<JSONObject>()) }
     var error by remember { mutableStateOf("") }
     var profileId by rememberSaveable { mutableStateOf(pendingLaunch.str("profileId")) }
@@ -950,9 +955,9 @@ fun LaunchScreen(vm: RelayModel, showSessions: () -> Unit = {}, back: () -> Unit
     var creating by remember { mutableStateOf(false) }
     var model by rememberSaveable { mutableStateOf(pendingLaunch.str("model")) }
     var preset by rememberSaveable { mutableStateOf(pendingLaunch.str("agentPreset")) }
-    var cwd by rememberSaveable { mutableStateOf(pendingLaunch.str("cwd")) }
-    var name by rememberSaveable { mutableStateOf(pendingLaunch.str("name")) }
-    var prompt by rememberSaveable { mutableStateOf(pendingLaunch.str("prompt")) }
+    var cwd by rememberSaveable { mutableStateOf(pendingLaunch.str("cwd").ifBlank { draft.str("cwd") }) }
+    var name by rememberSaveable { mutableStateOf(pendingLaunch.str("name").ifBlank { draft.str("name") }) }
+    var prompt by rememberSaveable { mutableStateOf(pendingLaunch.str("prompt").ifBlank { draft.str("prompt") }) }
     var requestId by rememberSaveable {
         mutableStateOf(pendingLaunch.str("requestId").ifBlank { UUID.randomUUID().toString() })
     }
@@ -1149,6 +1154,7 @@ fun LaunchScreen(vm: RelayModel, showSessions: () -> Unit = {}, back: () -> Unit
                                     launchPrefs
                                         .edit()
                                         .putString("launch.pending:${vm.api.base}", launchRequest.toString())
+                                        .remove("launch.draft:${vm.api.base}")
                                         .commit()
                                 ) {
                                     "Could not preserve launch recovery. No request was sent."

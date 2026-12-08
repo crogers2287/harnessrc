@@ -29,35 +29,103 @@ export function SessionFilters({
   const filtered = value.agent !== 'all' || extra > 0 || !!value.search;
   return (
     <div className="session-filters">
-      <div className="session-scope" role="group" aria-label="Session collection">
-        {(['live', 'history'] as const).map((scope) => (
-          <button
-            key={scope}
-            type="button"
-            aria-pressed={value.scope === scope}
-            onClick={() => update({ scope, status: 'all', host: 'all', cwd: 'all' })}
-          >
-            {scope === 'live' ? 'Live' : 'History'}{' '}
-            <span>{sessions.filter((s) => (scope === 'history') === isSaved(s)).length}</span>
-          </button>
-        ))}
-      </div>
-      <div className="agent-choices" role="group" aria-label="Filter by agent">
-        {['all', ...agents].map((agent) => {
-          const total = scoped.filter((s) => agent === 'all' || s.harness === agent).length;
-          return (
+      <details className="session-filter-options">
+        <summary>
+          <SlidersHorizontal size={13} aria-hidden="true" /> Filters{extra > 0 ? ` (${extra})` : ''}
+        </summary>
+        <div className="session-scope" role="group" aria-label="Session collection">
+          {(['live', 'history'] as const).map((scope) => (
             <button
-              key={agent}
+              key={scope}
               type="button"
-              aria-pressed={value.agent === agent}
-              aria-label={`${agent === 'all' ? 'All agents' : agentLabel(agent)}, ${total} sessions`}
-              onClick={() => update({ agent, status: 'all', host: 'all', cwd: 'all' })}
+              aria-pressed={value.scope === scope}
+              onClick={() => update({ scope, status: 'all', host: 'all', cwd: 'all' })}
             >
-              {agent === 'all' ? 'All' : agentLabel(agent)} <span>{total}</span>
+              {scope === 'live' ? 'Live' : 'History'}{' '}
+              <span>{sessions.filter((s) => (scope === 'history') === isSaved(s)).length}</span>
             </button>
-          );
-        })}
-      </div>
+          ))}
+        </div>
+        <div className="agent-choices" role="group" aria-label="Filter by agent">
+          {['all', ...agents].map((agent) => {
+            const total = scoped.filter((s) => agent === 'all' || s.harness === agent).length;
+            return (
+              <button
+                key={agent}
+                type="button"
+                aria-pressed={value.agent === agent}
+                aria-label={`${agent === 'all' ? 'All agents' : agentLabel(agent)}, ${total} sessions`}
+                onClick={() => update({ agent, status: 'all', host: 'all', cwd: 'all' })}
+              >
+                {agent === 'all' ? 'All' : agentLabel(agent)} <span>{total}</span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="session-filter-fields">
+          <label>
+            Status
+            <select
+              aria-label="Filter by status"
+              value={value.status}
+              onChange={(e) => update({ status: e.target.value })}
+            >
+              <option value="all">Any status</option>
+              <option value="working">Working</option>
+              <option value="attention">Needs input</option>
+              <option value="idle">Idle</option>
+              <option value="done">Done</option>
+              <option value="offline">Offline</option>
+            </select>
+          </label>
+          <label>
+            Host
+            <select
+              aria-label="Filter by host"
+              value={value.host}
+              onChange={(e) => update({ host: e.target.value })}
+            >
+              <option value="all">All hosts</option>
+              {[...new Set(scoped.map((s) => s.hostId))].sort().map((h) => (
+                <option key={h}>{h}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Directory
+            <select
+              aria-label="Filter by directory"
+              value={value.cwd}
+              onChange={(e) => update({ cwd: e.target.value })}
+            >
+              <option value="all">All directories</option>
+              {[
+                ...new Set(
+                  filterSessions(sessions, {
+                    ...defaultFilters,
+                    scope: value.scope,
+                    agent: value.agent,
+                  })
+                    .map((s) => s.cwd)
+                    .filter(Boolean),
+                ),
+              ]
+                .sort()
+                .map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+            </select>
+          </label>
+          <label className="group-toggle">
+            <input
+              type="checkbox"
+              checked={groupByDir}
+              onChange={(e) => onGroupByDir(e.target.checked)}
+            />
+            Group by directory
+          </label>
+        </div>
+      </details>
       <div className="filter-summary">
         <span role="status">
           {count} {value.scope === 'history' ? 'saved' : 'live'} session{count === 1 ? '' : 's'}
@@ -68,77 +136,9 @@ export function SessionFilters({
             aria-label="Clear session filters"
             onClick={() => onChange({ ...defaultFilters, scope: value.scope })}
           >
-            <X size={16} /> Clear
+            <X size={13} /> Clear
           </button>
         )}
-        <details className="session-filter-options">
-          <summary>
-            <SlidersHorizontal size={17} /> Filters{extra > 0 ? ` (${extra})` : ''}
-          </summary>
-          <div className="session-filter-fields">
-            <label>
-              Status
-              <select
-                aria-label="Filter by status"
-                value={value.status}
-                onChange={(e) => update({ status: e.target.value })}
-              >
-                <option value="all">Any status</option>
-                <option value="working">Working</option>
-                <option value="attention">Needs input</option>
-                <option value="idle">Idle</option>
-                <option value="done">Done</option>
-                <option value="offline">Offline</option>
-              </select>
-            </label>
-            <label>
-              Host
-              <select
-                aria-label="Filter by host"
-                value={value.host}
-                onChange={(e) => update({ host: e.target.value })}
-              >
-                <option value="all">All hosts</option>
-                {[...new Set(scoped.map((s) => s.hostId))].sort().map((h) => (
-                  <option key={h}>{h}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Directory
-              <select
-                aria-label="Filter by directory"
-                value={value.cwd}
-                onChange={(e) => update({ cwd: e.target.value })}
-              >
-                <option value="all">All directories</option>
-                {[
-                  ...new Set(
-                    filterSessions(sessions, {
-                      ...defaultFilters,
-                      scope: value.scope,
-                      agent: value.agent,
-                    })
-                      .map((s) => s.cwd)
-                      .filter(Boolean),
-                  ),
-                ]
-                  .sort()
-                  .map((c) => (
-                    <option key={c}>{c}</option>
-                  ))}
-              </select>
-            </label>
-            <label className="group-toggle">
-              <input
-                type="checkbox"
-                checked={groupByDir}
-                onChange={(e) => onGroupByDir(e.target.checked)}
-              />
-              Group by directory
-            </label>
-          </div>
-        </details>
       </div>
     </div>
   );

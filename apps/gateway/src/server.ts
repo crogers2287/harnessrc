@@ -2,6 +2,8 @@ import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createRelayMcp } from '../../mcp/src/server.ts';
 import { RelayClient } from '../../mcp/src/client.ts';
+import { registerWorkbenchFiles } from './workbench-files.ts';
+import { registerWorkbenchTerminals } from './workbench-terminal.ts';
 import { dshTerminalOutput } from './dsh-terminal.ts';
 import { taskInputSchema } from '@harnessrc/protocol';
 import { SessionCommands } from './commands.ts';
@@ -17,6 +19,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { deliverSteer } from './steering.ts';
 import { Launcher, launchRequestSchema } from './launch.ts';
 import { HelperConversations } from './helper.ts';
+import { compactionReport, continuationPrompt } from './handoff.ts';
+import { resolveTranscript } from '../../../packages/adapters/src/transcripts.ts';
 import { HelperAttention, helperNoticeSchema } from './helper-attention.ts';
 import { sessionUsage } from './usage.ts';
 import Fastify, { type FastifyRequest, type FastifyReply } from 'fastify';
@@ -24,7 +28,14 @@ import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
 import websocket from '@fastify/websocket';
 import staticPlugin from '@fastify/static';
-import { existsSync, mkdirSync, createReadStream, readFileSync, statSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  createReadStream,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { z, ZodError } from 'zod';
 import { MAX_ATTACHMENT_BYTES } from '../../../packages/storage/src/attachments.ts';
@@ -73,6 +84,8 @@ export async function createGateway(
   const providerSwaps = new ProviderSwaps(runtime, launcher);
   const tailnet = new TailnetAuth(options.tailnetLookup);
   const auth = new Auth(store, config.dataDir);
+  const relayOrigins = new Set([new URL(config.origin).origin, ...(config.tailnet ? [new URL(config.tailnet.endpoint).origin] : [])]);
+  const previewOrigins = [...new Set(config.workbenchPreviewOrigins ?? [])].filter(origin => !relayOrigins.has(origin));
   const app = Fastify({ logger: false, bodyLimit: 256 * 1024, trustProxy: false });
   app.addContentTypeParser(
     'application/octet-stream',
@@ -111,7 +124,7 @@ export async function createGateway(
       .header('Access-Control-Expose-Headers', 'Content-Disposition, Content-Range, Accept-Ranges')
       .header(
         'Content-Security-Policy',
-        `default-src 'self'; connect-src 'self' ws: wss: ${config.tailnet?.endpoint ?? ''}; img-src 'self' data: blob: ${config.tailnet?.endpoint ?? ''}; media-src 'self' blob: ${config.tailnet?.endpoint ?? ''}; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`,
+        `default-src 'self'; connect-src 'self' ws: wss: ${config.tailnet?.endpoint ?? ''}; img-src 'self' data: blob: ${config.tailnet?.endpoint ?? ''}; media-src 'self' blob: ${config.tailnet?.endpoint ?? ''}; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self' blob: ${[...relayOrigins, ...previewOrigins].join(' ')}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`,
       );
     const url = req.url.split('?')[0];
     if (!url.startsWith('/api/') && url !== '/ws') return;
@@ -122,7 +135,7 @@ export async function createGateway(
     ];
     if (req.headers.origin && !origins.includes(req.headers.origin))
       return reply.code(403).send({ error: 'Origin not allowed' });
-    if (url === '/ws' && !origins.includes(req.headers.origin ?? ''))
+    if ((url === '/ws' || url.endsWith('/workbench-terminal/stream')) && !origins.includes(req.headers.origin ?? ''))
       return reply.code(403).send({ error: 'WebSocket origin required' });
     if (config.tailnet && req.headers.origin && origins.includes(req.headers.origin)) {
       reply
@@ -200,6 +213,8 @@ export async function createGateway(
         statusCode: 409,
       });
   };
+  registerWorkbenchTerminals(app, store, runtime, auth, config);
+  registerWorkbenchFiles(app, store, runtime, config);
   app.get('/api/voice', async () => ({ enabled: voice.enabled, maxSeconds: 180 }));
   app.post(
     '/api/sessions/:id/dictation',
@@ -482,6 +497,51 @@ export async function createGateway(
     launchAdmin(req);
     return providerSwaps.restart(id, req.body, req.device.id);
   });
+  // Draft a continuation for any harness. Nothing launches here; the client
+  // edits the prompt and starts the new session through /api/launch.
+  app.post(
+    '/api/sessions/:id/handoff',
+    { config: { rateLimit: { max: 6, timeWindow: '1 minute' } } },
+    async (req) => {
+      const { id } = req.params as { id: string };
+      check(req, id);
+      launchAdmin(req);
+      const s = store.session(id);
+      const events = store.events(id, 0, 5000);
+      const summary = helper.summaryConnection();
+      const result = await compactionReport(
+        events,
+        summary?.connection,
+        summary?.headers ?? (() => ({})),
+      );
+      let transcriptPath: string | undefined;
+      const root = (config.transcripts as Record<string, string | undefined>)[s.harness];
+      if (root && ['claude', 'codex', 'omp'].includes(s.harness))
+        transcriptPath = await resolveTranscript(s, root).catch(() => undefined);
+      let reportPath: string | undefined;
+      try {
+        const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '');
+        const dir = path.join(config.dataDir, 'handoffs', `${id}-${stamp}`);
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        reportPath = path.join(dir, 'handoff.md');
+        writeFileSync(reportPath, result.report.trim() + '\n', { mode: 0o600 });
+      } catch {
+        reportPath = undefined;
+      }
+      store.audit(req.device.id, 'session.handoff.drafted', id, { source: result.source });
+      return {
+        sessionId: id,
+        cwd: s.cwd,
+        name: `${s.sessionName || s.project}`.slice(0, 70),
+        harness: s.harness,
+        source: result.source,
+        model: result.model,
+        diagnostic: result.diagnostic,
+        reportPath,
+        prompt: continuationPrompt(s, result.report, transcriptPath, reportPath),
+      };
+    },
+  );
   app.get('/api/sessions/:id/provider-swap/:requestId', async (req, reply) => {
     const { id, requestId } = z.object({ id: z.string(), requestId: z.uuid() }).parse(req.params);
     check(req, id);
@@ -516,6 +576,66 @@ export async function createGateway(
       req.device.admin ? c.host : { id: c.host.id, name: c.host.name, connected: c.host.connected },
     ),
   }));
+  // Cleanup is an explicit, reversible review operation. Only ended or saved
+  // native sessions are eligible; offline/unknown or live idle sessions stay visible.
+  app.get('/api/workbench/preview-origins', async req => ({ origins: req.device.admin ? previewOrigins : [] }));
+  // Generated single-file HTML receives an opaque sandbox origin. The route
+  // only serves already-published artifacts, never arbitrary filesystem paths.
+  app.get('/api/sessions/:id/workbench-html/:file', async (req, reply) => {
+    const {id,file}=z.object({id:z.string(),file:z.uuid()}).parse(req.params);
+    check(req,id);
+    if(!store.db.prepare('SELECT 1 FROM artifacts WHERE session_id=? AND attachment_id=?').get(id,file))
+      return reply.code(404).send({error:'Published artifact not found'});
+    const {row,bytes}=runtime.attachments.read(store.session(id),file,true);
+    if(!/\.html?$/i.test(String(row.name))||bytes.length>5*1024*1024)
+      return reply.code(415).send({error:'Preview supports published HTML under 5 MiB'});
+    const policy = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors " + [...relayOrigins].join(' ');
+    return reply.header('Content-Security-Policy',policy)
+      .header('Cache-Control','private, no-store')
+      .header('Permissions-Policy','camera=(), microphone=(), geolocation=(), payment=(), usb=()')
+      .header('Referrer-Policy','no-referrer')
+      .header('X-Content-Type-Options','nosniff')
+      .type('text/html; charset=utf-8').send(bytes);
+  });
+  app.get('/api/sessions/:id/workbench-artifacts', async req => {
+    const { id } = z.object({ id: z.string() }).parse(req.params);
+    check(req, id);
+    const { before } = z.object({ before: z.coerce.number().int().positive().default(Number.MAX_SAFE_INTEGER) }).parse(req.query);
+    const rows = store.db.prepare(`SELECT sequence,body FROM events WHERE session_id=? AND sequence<?
+      AND (json_extract(body,'$.kind')='artifact.created' OR json_type(body,'$.data.nativeFiles')='array')
+      ORDER BY sequence DESC LIMIT 50`).all(id,before);
+    return { events: rows.map(row => ({...JSON.parse(String(row.body)),sequence:Number(row.sequence)})), hasMore: rows.length === 50 };
+  });
+  app.post('/api/workbench/archive', async req => {
+    const { ids, protectedIds } = z.object({
+      ids: z.array(z.string().min(1).max(128)).min(1).max(100),
+      protectedIds: z.array(z.string().min(1).max(128)).max(1000).default([]),
+    }).strict().parse(req.body);
+    const protectedSet = new Set(protectedIds);
+    const cutoff = Date.now() - 30 * 86400000;
+    const results = store.transaction(() => [...new Set(ids)].map(id => {
+      const view = sessionViews(req.device, true).find(s => s.id === id);
+      const reject = (reason: string) => ({ id, archived: false, reason });
+      if (!view || !view.canManage) return reject('Session unavailable or not controllable');
+      if (protectedSet.has(id) || view.pinned || view.archived) return reject('Protected or already archived');
+      if (view.status === 'working' || view.status === 'blocked' || view.status === 'unknown' ||
+          (view.status !== 'ended' && view.presence !== 'saved') ||
+          (view.connected && view.status !== 'ended')) return reject('Native session not safely inactive');
+      const activity = Date.parse(view.lastActivity);
+      if (!Number.isFinite(activity) || activity > cutoff) return reject('Recent or unknown activity');
+      if (store.tasks(id).some(t => !['completed','failed','cancelled'].includes(t.status)) ||
+          store.interactions(id).some(i => ['pending','answered','responding','uncertain'].includes(i.status)) ||
+          store.db.prepare("SELECT 1 FROM message_receipts WHERE session_id=? AND status IN ('sending','uncertain')").get(id) ||
+          store.db.prepare("SELECT 1 FROM workbench_shells WHERE json_extract(key,'$[0]')=?").get(id))
+        return reject('Outstanding work, interaction, delivery or terminal');
+      store.db.prepare('INSERT OR IGNORE INTO session_preferences(session_id) VALUES(?)').run(id);
+      store.db.prepare('UPDATE session_preferences SET archived=1 WHERE session_id=?').run(id);
+      store.audit(req.device.id, 'workbench.archive', id, {});
+      return { id, archived: true, reason: 'Archived without terminating native session' };
+    }));
+    for (const result of results) if (result.archived) store.emit('change', result.id);
+    return { results };
+  });
   app.patch('/api/sessions/:id/preferences', async (req) => {
     const { id } = z.object({ id: z.string() }).parse(req.params);
     check(req, id, true);

@@ -9,6 +9,12 @@ import path from 'node:path';
 import { readFileSync } from 'node:fs';
 const home = homedir();
 export const configSchema = z.object({
+  workbenchFileHosts: z.array(z.string()).optional(),
+  workbenchTerminalHosts: z.array(z.string()).optional(),
+  workbenchPreviewOrigins: z.array(z.string().url().refine(value => {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password && url.origin === value;
+  }, 'Use exact separate HTTPS origins, without paths or trailing slash')).optional(),
   helperConnections: z.array(helperConnectionSchema).default([]),
   helperAttention: z
     .object({

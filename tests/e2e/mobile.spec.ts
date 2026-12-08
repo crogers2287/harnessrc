@@ -13,7 +13,7 @@ async function pair(page: any) {
   await page
     .getByRole('heading', { name: 'Connect to Relay' })
     .or(page.getByRole('button', { name: 'Open sessions', exact: true }))
-    .or(page.getByRole('heading', { name: 'Sessions', exact: true }))
+    .or(page.getByRole('heading', { name: 'Projects', exact: true }))
     .first()
     .waitFor();
   if (await page.getByRole('heading', { name: 'Connect to Relay' }).isVisible()) {
@@ -34,7 +34,7 @@ async function openSessions(page: any) {
     if (!(await page.getByRole('dialog', { name: 'Sessions', exact: true }).isVisible()))
       await page.getByRole('button', { name: 'Open sessions', exact: true }).click();
   }
-  await expect(page.getByRole('heading', { name: 'Sessions', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
 }
 test('mobile chat: native approval, serial queued work, reconnect, and settings', async ({
   page,
@@ -122,17 +122,23 @@ test('responsive inbox supports phone, landscape, tablet, desktop, zoom, and red
   ]) {
     await page.setViewportSize({ width, height });
     await openSessions(page);
-    await expect(page.getByRole('heading', { name: 'Sessions', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
     ).toBe(true);
+    // Effective hit area: the box, or the touch ::after target that extends it without changing bar geometry.
     const controls = await page.locator('button:visible').evaluateAll((buttons: any[]) =>
       buttons.map((b) => ({
         label: b.getAttribute('aria-label') ?? b.textContent,
-        height: b.getBoundingClientRect().height,
+        height: Math.max(
+          b.getBoundingClientRect().height,
+          parseFloat(getComputedStyle(b, '::after').height) || 0,
+        ),
       })),
     );
-    expect(controls.filter((b: any) => b.height < 47)).toEqual([]);
+    // docs/WORKBENCH.md: fine-pointer desktop controls may be compact; touch widths keep 48px.
+    const minimum = width >= 1024 ? 24 : 47;
+    expect(controls.filter((b: any) => b.height < minimum)).toEqual([]);
   }
   await page.screenshot({ path: 'docs/screenshots/inbox-desktop.png' });
   await page.locator('button.session-row').filter({ hasText: 'Atlas API' }).click();
@@ -223,8 +229,9 @@ test('mobile audit: dense inbox, missing chat binding, and keyboard-sized compos
   );
   await page.goto('/');
   await openSessions(page);
+  await page.locator('.session-filter-options > summary').click();
   await page.getByRole('button', { name: /^Codex, 10 sessions$/ }).click();
-  await expect(page.locator('.inbox-heading .count')).toHaveText('10');
+  await expect(page.locator('.wb-sidehead .wb-count')).toHaveText('10');
   await page.screenshot({ path: 'docs/screenshots/inbox-dense-mobile.png' });
   await page.locator('button.session-row').filter({ hasText: 'Project 1:' }).click();
   await expect(page.getByRole('heading', { name: 'Chat is not connected' })).toBeVisible();
@@ -288,17 +295,17 @@ test('live chat appends events without refetching history and preserves reading 
   await page.reload();
   await openSessions(page);
   await page.locator('button.session-row').filter({ hasText: 'Streaming acceptance' }).click();
-  await expect(page.locator('.conversation-heading .header-model')).toContainText('gpt-6-astra');
+  await expect(page.locator('.wb-chathead .wb-crumb')).toContainText('gpt-6-astra');
   await expect(page.getByRole('status', { name: /is working/ })).toBeAttached();
   const composer = page.getByLabel('Instruction', { exact: true });
   await composer.fill('Keep this draft while messages arrive');
-  await page.locator('.conversation-scroll').evaluate((element) => {
+  await page.locator('.wb-transcript').evaluate((element) => {
     element.scrollTop = 0;
     element.dispatchEvent(new Event('scroll'));
   });
   await expect(page.getByRole('button', { name: 'Latest messages', exact: true })).toBeVisible();
   // Small upward scrolls must also stop following; the old 100px threshold re-pinned them.
-  const pane = page.locator('.conversation-scroll');
+  const pane = page.locator('.wb-transcript');
   await pane.evaluate((element) => {
     element.scrollTop = element.scrollHeight - element.clientHeight - 50;
     element.dispatchEvent(new WheelEvent('wheel', { deltaY: -50, bubbles: true }));
@@ -339,7 +346,7 @@ test('live chat appends events without refetching history and preserves reading 
   await expect(composer).toHaveText('Keep this draft while messages arrive');
   await expect(composer).toBeFocused();
   await expect
-    .poll(() => page.locator('.conversation-scroll').evaluate((element) => element.scrollTop))
+    .poll(() => page.locator('.wb-transcript').evaluate((element) => element.scrollTop))
     .toBeLessThan(10);
   await page.getByRole('button', { name: 'Latest messages', exact: true }).click();
   await expect(page.getByText('Hello from the live stream.', { exact: true })).toBeVisible();
@@ -855,6 +862,7 @@ test('DSH drawer separates saved history, combines filters, resets and preserves
   );
   await page.goto('/');
   await openSessions(page);
+  await page.locator('.session-filter-options > summary').click();
   await page.getByRole('button', { name: 'DSH, 1 sessions', exact: true }).click();
   await expect(page.locator('.session-row')).toHaveCount(1);
   await expect(page.locator('.session-row')).toContainText('DSH live API');
@@ -866,7 +874,7 @@ test('DSH drawer separates saved history, combines filters, resets and preserves
   await page.getByRole('button', { name: /^Live/ }).click();
   await page.getByRole('button', { name: /^DSH,/ }).click();
   await page.getByLabel('Search sessions').fill('astra api');
-  await page.getByText('Filters', { exact: true }).click();
+  // The agent chips live inside the Filters panel, which is already open.
   await page.getByLabel('Filter by status').selectOption('working');
   await page.getByLabel('Filter by directory').selectOption('/projects/api');
   await expect(page.locator('.session-row')).toHaveCount(1);
@@ -874,6 +882,7 @@ test('DSH drawer separates saved history, combines filters, resets and preserves
   await page.screenshot({ path: 'docs/screenshots/session-filters-mobile.png' });
   await page.reload();
   await openSessions(page);
+  await page.locator('.session-filter-options > summary').click();
   await expect(page.getByRole('button', { name: /^DSH,/ })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Clear session filters' }).click();
   await expect(page.locator('.session-row')).toHaveCount(2);
@@ -914,14 +923,14 @@ test('composer tracks a shrinking and panning Android visual viewport without a 
     );
     await expect
       .poll(async () => {
-        const r = await page.locator('.composer').boundingBox();
+        const r = await page.locator('.wb-composer').boundingBox();
         return Math.round(r!.y + r!.height);
       })
       .toBeLessThanOrEqual(height + top);
-    const b = await page.locator('.send-button').boundingBox();
+    const b = await page.locator('.wb-send').boundingBox();
     expect(b!.y).toBeGreaterThan(top);
-    await expect(page.locator('.conversation-header')).toBeHidden();
-    await expect(page.locator('.chat-context-strip')).toBeHidden();
+    await expect(page.locator('.wb-chathead')).toBeHidden();
+    await expect(page.locator('.wb-contextrow')).toBeHidden();
     await expect(page.getByLabel('Instruction', { exact: true })).toHaveText(
       'Keep this draft above the keyboard',
     );
@@ -932,10 +941,10 @@ test('composer tracks a shrinking and panning Android visual viewport without a 
     window.visualViewport!.dispatchEvent(new Event('resize'));
   });
   await expect
-    .poll(async () => Math.round((await page.locator('.app').boundingBox())!.height))
+    .poll(async () => Math.round((await page.locator('.wb').boundingBox())!.height))
     .toBe(844);
-  await expect(page.locator('.conversation-header')).toBeVisible();
-  await expect(page.locator('.chat-context-strip')).toBeVisible();
+  await expect(page.locator('.wb-chathead')).toBeVisible();
+  await expect(page.locator('.wb-contextrow')).toBeVisible();
 });
 
 test('Settings offers install help, invokes a captured native installer once, and observes installation', async ({
@@ -1266,6 +1275,9 @@ test('holding a session opens its action sheet; rename and pin persist and scrol
   ).toBeVisible();
   await page.getByRole('button', { name: 'Actions for Pinned mobile project' }).click();
   await page.getByRole('button', { name: 'Pin to top' }).click();
+  // Closing the sheet pops its history entry; let that settle before reloading.
+  await expect(page.locator('dialog.session-action-sheet')).toHaveCount(0);
+  await page.waitForLoadState('load');
   await page.reload();
   await openSessions(page);
   await page.getByRole('button', { name: 'Actions for Pinned mobile project' }).click();
@@ -1723,7 +1735,7 @@ test('native image references render OpenUI previews with full-size view and dow
   await zoom.focus();
   await zoom.press('ArrowRight');
   await expect(zoom).toHaveValue('1.25');
-  await page.locator('.conversation-scroll').evaluate((el) => {
+  await page.locator('.wb-transcript').evaluate((el) => {
     el.scrollTop = 0;
   });
   await expect(preview).toHaveCount(0);
@@ -1797,7 +1809,7 @@ test('Claude task metadata is collapsed and earlier conversation paging requests
   await expect(
     page.locator('.user-message').filter({ hasText: '<task-notification>' }),
   ).toHaveCount(0);
-  await page.locator('.conversation-scroll').evaluate((el) => {
+  await page.locator('.wb-transcript').evaluate((el) => {
     el.scrollTop = 0;
   });
   await page.getByRole('button', { name: 'Load earlier messages' }).click();
@@ -2649,7 +2661,7 @@ test('long-press provider swap chooses model and permissions and retains the exa
   await page.waitForTimeout(550);
   await page.mouse.up();
   const sheet = page.locator('dialog.session-action-sheet');
-  await sheet.getByRole('button', { name: 'Swap provider', exact: true }).click();
+  await sheet.getByRole('button', { name: 'Switch provider or harness', exact: true }).click();
   await expect(sheet.getByRole('combobox', { name: 'Provider', exact: true })).toHaveValue('proxy');
   await sheet
     .getByRole('combobox', { name: 'Permissions after restart', exact: true })
@@ -2818,6 +2830,10 @@ test('QOL text artifact preview and share preserve the exact file bytes', async 
     .filter({ hasText: 'QOL document' });
   await card.getByRole('button', { name: 'Preview file', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Preview qol-notes.html' });
+  // Workbench: generated HTML opens interactively in an opaque-origin sandbox; source stays exact.
+  const frame = dialog.locator('iframe.workbench-document-frame');
+  await expect(frame).toHaveAttribute('sandbox', 'allow-scripts');
+  await dialog.getByRole('button', { name: 'View source', exact: true }).click();
   await expect(dialog.locator('pre')).toHaveText(content);
   expect(await page.evaluate(() => (window as any).shouldNeverExecute)).toBeUndefined();
   await page.evaluate(() =>
@@ -2869,7 +2885,7 @@ for (const width of [1280, 390]) {
     await page.reload();
     await openSessions(page);
     await page.locator('button.session-row').filter({ hasText: 'Selection acceptance' }).click();
-    const pane = page.locator('.conversation-scroll');
+    const pane = page.locator('.wb-transcript');
     await pane.evaluate((element) => {
       element.scrollTop = 0;
     });
@@ -3023,9 +3039,17 @@ test('composer Enter sends, Ctrl+Enter inserts a newline, and Escape and Stop us
       document.documentElement.dataset.theme = theme;
     }, theme);
     await expect(stop).toBeVisible();
-    const bounds = await stop.boundingBox();
-    expect(bounds!.width).toBeGreaterThanOrEqual(48);
-    expect(bounds!.height).toBeGreaterThanOrEqual(48);
+    // Effective hit area: the box or its ::after touch target (keeps the compact reference toolbar).
+    const bounds = await stop.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const hit = getComputedStyle(el, '::after');
+      return {
+        width: Math.max(r.width, parseFloat(hit.width) || 0),
+        height: Math.max(r.height, parseFloat(hit.height) || 0),
+      };
+    });
+    expect(bounds.width).toBeGreaterThanOrEqual(48);
+    expect(bounds.height).toBeGreaterThanOrEqual(48);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );

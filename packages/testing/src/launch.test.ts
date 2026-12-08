@@ -701,6 +701,20 @@ test('Claude CFR launches pin internal model aliases and the advertised context 
     assert.equal(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, '256000');
     assert.equal(env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE, '85');
     assert.equal(env.ANTHROPIC_CUSTOM_HEADERS, 'X-CFR-Model: codex/gpt-test');
+    const larger = { ...profile, modelContextLimits: { 'codex/gpt-test': 307200 } };
+    assert.equal(
+      (await launcher.launchEnvironment(larger, 'codex/gpt-test')).CLAUDE_CODE_MAX_CONTEXT_TOKENS,
+      '307200',
+    );
+    assert.equal(
+      (await launcher.launchEnvironment(larger, 'custom/model')).CLAUDE_CODE_MAX_CONTEXT_TOKENS,
+      '256000',
+    );
+    assert.equal(
+      (await launcher.models({ ...profile, modelContextLimits: { 'codex/gpt-test': 600000 } }))[0]
+        .contextWindow,
+      500000,
+    );
     const unknown = await launcher.launchEnvironment(profile, 'custom/model');
     assert.equal(unknown.ANTHROPIC_MODEL, 'custom/model');
     assert.equal(unknown.CLAUDE_CODE_MAX_CONTEXT_TOKENS, '256000');

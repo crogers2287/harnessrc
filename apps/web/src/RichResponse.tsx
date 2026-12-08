@@ -73,7 +73,7 @@ export function RichResponse({
     const media = window.matchMedia('(prefers-color-scheme: dark)');
     const update = () =>
       setDark(
-        document.documentElement.dataset.theme === 'dark' ||
+        ['dark', 'workbench'].includes(document.documentElement.dataset.theme ?? '') ||
           (document.documentElement.dataset.theme !== 'light' && media.matches),
       );
     const observer = new MutationObserver(update);

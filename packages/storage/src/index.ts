@@ -25,6 +25,7 @@ export class Store extends EventEmitter {
       readFileSync(new URL('../../../migrations/006-messages.sql', import.meta.url), 'utf8'),
     );
     this.db.exec(readFileSync(new URL('../../../migrations/001.sql', import.meta.url), 'utf8'));
+    this.db.exec(readFileSync(new URL('../../../migrations/015-workbench-shells.sql', import.meta.url), 'utf8'));
     this.db.exec(
       readFileSync(new URL('../../../migrations/014-provider-swaps.sql', import.meta.url), 'utf8'),
     );

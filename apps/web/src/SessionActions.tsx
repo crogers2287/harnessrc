@@ -131,7 +131,7 @@ function SessionActions({ session: s, close }: { session: SessionView; close: ()
         <div>
           <h2 id="session-action-title">
             {mode === 'swap'
-              ? 'Swap provider'
+              ? 'Switch provider or harness'
               : mode === 'rename'
                 ? 'Rename conversation'
                 : mode === 'archive'
@@ -153,7 +153,7 @@ function SessionActions({ session: s, close }: { session: SessionView; close: ()
           {s.canManage && (
             <>
               <button onClick={() => setMode('swap')}>
-                <RotateCcw size={20} /> Swap provider
+                <RotateCcw size={20} /> Switch provider or harness
               </button>
               <button onClick={() => setMode('rename')}>
                 <Pencil size={20} /> Rename
