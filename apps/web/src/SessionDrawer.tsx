@@ -1,5 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
+import { loadLayout, updateLayout } from './workbench-layout.ts';
+import './panels-explorer.css';
+
+const SIDE_MIN = 180;
+const SIDE_MAX = 480;
 
 export function SessionDrawer({
   open,
@@ -11,7 +16,9 @@ export function SessionDrawer({
   children: ReactNode;
 }) {
   const [mobile, setMobile] = useState(() => matchMedia('(max-width: 767px)').matches);
+  const [desktop, setDesktop] = useState(() => matchMedia('(min-width: 850px)').matches);
   const [drag, setDrag] = useState<number>();
+  const [side, setSide] = useState(() => loadLayout().side);
   const panel = useRef<HTMLElement>(null);
   const closeRef = useRef(close);
   closeRef.current = close;
@@ -21,6 +28,35 @@ export function SessionDrawer({
     media.addEventListener('change', changed);
     return () => media.removeEventListener('change', changed);
   }, []);
+  useEffect(() => {
+    const media = matchMedia('(min-width: 850px)');
+    const changed = () => setDesktop(media.matches);
+    media.addEventListener('change', changed);
+    return () => media.removeEventListener('change', changed);
+  }, []);
+  const resizeSide = useCallback((width: number) => {
+    const clamped = Math.min(SIDE_MAX, Math.max(SIDE_MIN, width));
+    setSide(clamped);
+    updateLayout({ side: clamped });
+  }, []);
+  // Mirror the persisted width onto the workbench grid. Written on .wb-workspace
+  // (not .wb) so the .wb.leftclosed collapse rule keeps winning; removed while
+  // the sidebar is closed so that rule applies unopposed.
+  useEffect(() => {
+    const root = panel.current?.closest('.wb');
+    if (!root) return;
+    const workspace = root.querySelector<HTMLElement>('.wb-workspace');
+    if (!workspace) return;
+    const apply = () => {
+      if (!desktop || root.classList.contains('leftclosed'))
+        workspace.style.removeProperty('--side');
+      else workspace.style.setProperty('--side', `${side}px`);
+    };
+    apply();
+    const observer = new MutationObserver(apply);
+    observer.observe(root, { attributes: true, attributeFilter: ['class'] });
+    return () => observer.disconnect();
+  }, [desktop, side]);
   useEffect(() => {
     if (!mobile || !open) return;
     const previous = document.activeElement as HTMLElement | null;
@@ -138,6 +174,35 @@ export function SessionDrawer({
           </button>
         )}
         {children}
+        {!mobile && (
+          <div
+            className="wb-side-resize"
+            role="separator"
+            aria-label="Resize explorer"
+            aria-orientation="vertical"
+            aria-valuemin={SIDE_MIN}
+            aria-valuemax={SIDE_MAX}
+            aria-valuenow={side}
+            tabIndex={0}
+            onKeyDown={(event) => {
+              if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+                event.preventDefault();
+                resizeSide(side + (event.key === 'ArrowRight' ? 16 : -16));
+              }
+            }}
+            onPointerDown={(event) => {
+              event.currentTarget.setPointerCapture(event.pointerId);
+            }}
+            onPointerMove={(event) => {
+              if (!event.currentTarget.hasPointerCapture(event.pointerId) || !panel.current) return;
+              resizeSide(event.clientX - panel.current.getBoundingClientRect().left);
+            }}
+            onPointerUp={(event) => {
+              if (event.currentTarget.hasPointerCapture(event.pointerId))
+                event.currentTarget.releasePointerCapture(event.pointerId);
+            }}
+          />
+        )}
       </aside>
     </>
   );

@@ -1,0 +1,19 @@
+/* Explorer (session drawer) width resize handle — desktop only. */
+.wb .wb-sidebar {
+  position: relative;
+}
+.wb-side-resize {
+  position: absolute;
+  right: -3px;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 12;
+}
+.wb-side-resize:hover,
+.wb-side-resize:focus-visible {
+  background: var(--wb-accent, #3672d4);
+  outline: none;
+}

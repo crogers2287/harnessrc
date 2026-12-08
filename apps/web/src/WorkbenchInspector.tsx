@@ -4,7 +4,9 @@ import { api } from '@harnessrc/client-sdk';
 import { type SessionView, type Event } from '@harnessrc/protocol';
 import { WorkbenchFiles } from './WorkbenchFiles.tsx';
 import { GalleryProvider } from './ImageGallery.tsx';
-import { X, ExternalLink, RefreshCw, PanelRight } from 'lucide-react';
+import { X, ExternalLink, RefreshCw, PanelRight, PanelRightClose, PanelRightOpen } from 'lucide-react';
+import { loadLayout, updateLayout } from './workbench-layout.ts';
+import './panels-dock.css';
 
 export type WorkbenchTab = 'preview' | 'artifacts' | 'files' | 'plan' | 'queue' | 'agents' | 'assistant';
 const TABS: WorkbenchTab[] = ['preview', 'artifacts', 'files', 'plan', 'queue', 'agents', 'assistant'];
@@ -14,8 +16,20 @@ export function WorkbenchInspector({ session, tab, setTab, mode, setMode, close,
   close: () => void; renderEvent: (event: Event) => ReactNode; plan: ReactNode; queue: ReactNode; agents: ReactNode; assistant: ReactNode;
 }) {
   const [width, setWidth] = useState<number>();
+  const [desktop, setDesktop] = useState(() => matchMedia('(min-width: 850px)').matches);
+  const [collapsed, setCollapsed] = useState(() => loadLayout().dockCollapsed);
   const [before, setBefore] = useState(Number.MAX_SAFE_INTEGER);
   const [previous, setPrevious] = useState<Event[]>([]);
+  useEffect(() => {
+    const media = matchMedia('(min-width: 850px)');
+    const changed = () => setDesktop(media.matches);
+    media.addEventListener('change', changed);
+    return () => media.removeEventListener('change', changed);
+  }, []);
+  const toggleCollapsed = (next: boolean) => {
+    setCollapsed(next);
+    updateLayout({ dockCollapsed: next });
+  };
   const artifacts = useQuery<{events: Event[]; hasMore: boolean}>({
     queryKey:['workbench-artifacts',session.id,before],
     queryFn: () => api(`/api/sessions/${session.id}/workbench-artifacts?before=${before}`),
@@ -23,7 +37,10 @@ export function WorkbenchInspector({ session, tab, setTab, mode, setMode, close,
   });
   const items = [...new Map([...previous,...(artifacts.data?.events ?? [])].map(e=>[e.id,e])).values()];
   const current = width ?? 444;
-  return <aside className="wb-dock" aria-label="Right workbench" data-mode={mode} style={width ? {'--dock': `${width}px`} as CSSProperties : undefined}>
+  const strip = collapsed && mode === 'dock' && desktop;
+  return <aside className="wb-dock" aria-label="Right workbench" data-mode={mode} data-collapsed={strip ? 'true' : undefined} style={width && !strip ? {'--dock': `${width}px`} as CSSProperties : undefined}>
+    {strip ? <button type="button" className="wb-dock-expand" aria-label="Expand workbench" onClick={() => toggleCollapsed(false)}><PanelRightOpen size={16}/></button>
+    : <>
     <div className="wb-dock-resize" role="separator" tabIndex={0} aria-label="Resize workbench" aria-orientation="vertical" aria-valuemin={300} aria-valuemax={850} aria-valuenow={current}
       onKeyDown={e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();setWidth(Math.max(300,Math.min(850,current+(e.key==='ArrowLeft'?20:-20))));}}}
       onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);}}
@@ -32,6 +49,7 @@ export function WorkbenchInspector({ session, tab, setTab, mode, setMode, close,
     <header className="wb-dockhead">
       <PanelRight size={14} aria-hidden="true"/><strong>WORKBENCH</strong><span className="wb-spacer"/>
       <select aria-label="Workbench mode" value={mode} onChange={e=>setMode(e.target.value as 'dock'|'overlay')}><option value="dock">Docked</option><option value="overlay">Overlay</option></select>
+      {mode==='dock' && desktop && <button type="button" className="wb-icon" aria-label="Collapse workbench" onClick={()=>toggleCollapsed(true)}><PanelRightClose size={15}/></button>}
       <button type="button" className="wb-icon" aria-label="Close workbench" onClick={close}><X size={15}/></button>
     </header>
     <nav aria-label="Workbench views" className="wb-docktabs">
@@ -49,6 +67,7 @@ export function WorkbenchInspector({ session, tab, setTab, mode, setMode, close,
       </GalleryProvider>
     </div>
     <footer className="wb-dockfooter"><span>{session.hostId} · {session.cwd?.split('/').filter(Boolean).at(-1) || session.project}</span><span className="wb-spacer"/><span>{mode==='dock'?'Docked':'Overlay'}</span></footer>
+    </>}
   </aside>;
 }
 
