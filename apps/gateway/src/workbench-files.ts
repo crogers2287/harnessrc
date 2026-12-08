@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { Store } from '@harnessrc/storage';
 import type { Runtime } from './runtime.ts';
 import type { Config } from './config.ts';
+import { terminalContext, terminalContextKey } from '../../../packages/protocol/src/terminal-context.ts';
 import { sendMedia } from './media-response.ts';
 const maxBytes = 20 * 1024 * 1024;
 const fail = (message:string,statusCode=409)=>Object.assign(new Error(message),{statusCode});
@@ -42,6 +43,9 @@ export function registerWorkbenchFiles(app:FastifyInstance,store:Store,runtime:R
     if(!req.device.admin)throw fail('Administrator required for project filesystem access',403);
     const session=store.session(id);
     const client=runtime.clients.get(session.hostId);
+    const context=terminalContext(session);
+    const expected=z.object({context:z.string().max(16384)}).parse(req.query).context;
+    if(!context||terminalContextKey(context)!==expected)throw fail('Selected project context changed; reload');
     if(process.platform!=='linux'||!config.workbenchFileHosts?.includes(session.hostId)||
       !config.hosts.some(h=>h.id===session.hostId&&h.localFiles)||!client?.host.connected||
       !session.connected||!path.isAbsolute(session.cwd)||runtime.dshHosts.has(session.hostId)||runtime.zcodeHosts.has(session.hostId))
