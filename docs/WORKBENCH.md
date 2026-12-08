@@ -44,6 +44,13 @@ Current initial integration moves existing authorized image and text previews in
 - Preserve native approval exact IDs and permission semantics, idempotency, queue edit/order, and helper/subagent features. Test archived session protection under concurrent status changes.
 - Run npm ci, npm run check, npm run test:e2e, and live smoke tests with authorized test sessions before merging. Save actual browser screenshots; compare against approved Workbench design. No fake controls or claims of passed tests without evidence.
 
+## Android
+
+Android 0.1.43 implements the same contract natively (see [ANDROID.md](ANDROID.md)): terminal context
+key port with unit vectors, one socket per context, no automatic provisioning retries, input only after
+`ready`, 8192-byte input chunks, resize clamped to 2-300 x 2-120. The WebView terminal loads only
+bundled assets through `WebViewAssetLoader` and exposes only `input`/`resize` to the page.
+
 ## Current branch status
 
 The Workbench source implementation is committed, including the session-bound Herdr/xterm terminal, right inspector, artifact viewer, file explorer, command palette and reversible cleanup. See [WORKBENCH_HANDOFF.md](WORKBENCH_HANDOFF.md) for exact implemented behavior, remaining limitations, verification failures and live installation instructions. The approved design and acceptance gates above remain authoritative. Do not deploy or merge until the handoff verification gates pass.

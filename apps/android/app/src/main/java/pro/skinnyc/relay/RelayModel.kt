@@ -67,6 +67,23 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
     var lastOpenedAt by mutableStateOf(readLastOpened())
         private set
 
+    /** Sessions opened this run as workspace tabs (web parity); persisted, capped, pruned against the session list. */
+    var openTabs by mutableStateOf(OpenTabs.decode(prefs.getString("openTabs", null)))
+        private set
+
+    /** True when a session has an unsent draft, attachments or an outgoing message (web: protected from cleanup). */
+    fun hasDraft(id: String): Boolean {
+        if (id == selected) return draft.isNotBlank() || attachments.isNotEmpty() || outgoing != null
+        val saved = runCatching { JSONObject(prefs.getString("draft:${api.base}:$id", "{}")!!) }.getOrElse { return true }
+        return saved.optString("text").isNotBlank() || (saved.optJSONArray("attachments")?.length() ?: 0) > 0 || saved.has("outgoing") && !saved.isNull("outgoing")
+    }
+
+    fun updateOpenTabs(ids: List<String>) {
+        if (ids == openTabs) return
+        openTabs = ids
+        prefs.edit().putString("openTabs", OpenTabs.encode(ids)).apply()
+    }
+
     private fun readLastOpened(): Map<String, Long> = runCatching {
         val value = JSONObject(prefs.getString("session-opened", "{}")!!)
         value.keys().asSequence().associateWith { value.optLong(it) }

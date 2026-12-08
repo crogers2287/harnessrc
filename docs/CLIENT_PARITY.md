@@ -557,3 +557,14 @@ pass: approvals/queue/reconnect, shortcuts/drafts, task progress, Codex goals an
 Claude Clear/counters/draft retention. The Claude instrumentation test compiles;
 execution and physical keyboard/font-scale checks remain unverified. Pegfall's
 live native goal was not mutated for tests.
+
+
+### Workbench parity on Android, 2026-12-08
+
+Both clients now have the swipe/pinch image gallery. Android 0.1.43 adds the Workbench explorer
+grouping, open-session tabs, status bar, command palette, workbench (Artifacts, Files, Plan, Queue,
+Agents, Preview), the session-bound terminal and workspace cleanup, using the same gateway routes and
+the same terminal context key (`JSON.stringify([id, hostId, cwd, generation])`, unit-tested against
+Node output). Platform differences: a bottom sheet on phones instead of the dock (side pane at
+>= 840dp), Preview opens the approved origin in the browser instead of an iframe, the terminal renders
+xterm inside a bundled-asset WebView, and panel drag-rearranging stays desktop-web only.

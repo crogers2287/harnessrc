@@ -172,3 +172,31 @@ Tasks A (Gallery.kt model), B (GalleryViewer.kt), C (wiring in Screens.kt/RelayA
 Reviewer fixes after emulator testing: crash on release while zoomed (unspecified centroid), filmstrip clipped under the navigation bar (dialog laid out taller than its visible frame).
 Emulator (API 35) against the e2e fixture via a test-only image proxy: open at tapped image (4 / 4), swipe both ways, double-tap zoom, pager locked while zoomed, Back closes, filmstrip jump (1 / 4 sketch.png), no crashes.
 Validator P2: PASS.
+
+## P3–P6 (Android shell, workbench, terminal, cleanup) — 2026-12-08
+
+Built as narrow parallel Qwen tasks (one file each, separate git worktrees), reviewer wiring in
+`RelayApp.kt`/`RelayModel.kt`. Reviewer-owned tests: `WorkspaceShellTest` (7), `WorkbenchSheetTest` (6),
+`TerminalProtocolTest` (4), `WorkspaceCleanupTest` (3); hashes unchanged.
+
+| Task | File | Result |
+|---|---|---|
+| P3a | WorkspaceShell.kt (grouping, dot tone, tabs, palette match) | tests pass first run |
+| P3b | WorkspaceTabs.kt (tabs, status bar, project header) | reviewer fixed: underline had 0 width in LazyRow (IntrinsicSize.Max); header dot missing |
+| P3c | CommandPalette.kt | first run cut off by an engine restart on randy; rerun passed. Reviewer: "Coming soon" -> "Unavailable" |
+| P4a | WorkbenchApi.kt (context key port, paths, preview allowlist) | tests pass |
+| P4b | WorkbenchSheet.kt | reviewer: Files tab wrapped in its own GalleryHost (images did nothing outside chat) |
+| P4c | WorkbenchFilesTab.kt | reviewer: horizontal padding |
+| P5a | TerminalProtocol.kt | tests pass |
+| P5b | TerminalPanel.kt + assets/terminal/{index.html,terminal.js} | reviewer: named `TerminalBridge` (lint JavascriptInterface), close previous socket and ignore stale-socket callbacks, wait for page size instead of fixed 1.5 s, WebView MATCH_PARENT (page height was 0 -> blank terminal), header shows progress only |
+| P6a | WorkspaceCleanup.kt | tests pass |
+
+Reviewer additions: `RelayApi.websocket(path, listener)`, `androidx.webkit:webkit:1.11.0`, bundled
+@xterm/xterm 5.5.0 + addon-fit 0.10.0 (eslint ignores the vendored files), open tabs + `hasDraft` in
+`RelayModel`, top bar (Palette, Workbench, Terminal, Details; Agent tasks and Helper moved to the
+palette/Workbench/drawer), version 0.1.43 (code 44), docs.
+
+Validation: Android unit tests 53/53, lintDebug, assembleDebug, web lint/typecheck/unit/build pass.
+Emulator (API 35) checks are listed in docs/ANDROID.md 0.1.43. Staging used a SQLite online backup of
+the production DB on port 4095; the three Herdr shell tabs it created were closed afterwards;
+production `relay.service` untouched.

@@ -1,5 +1,38 @@
 # Relay for Android
 
+## 0.1.43: Workbench on Android (2026-12-08)
+
+The native app gains the web Workbench's features while keeping its Material 3 look:
+
+- **Image gallery**: tapping any image opens a full-screen pager over every image in the
+  conversation (swipe, pinch and double-tap zoom, pan, filmstrip, Save, Share).
+- **Project explorer**: the drawer groups sessions by host + folder (most recent project first),
+  with collapsible headers and the web's status-dot colours.
+- **Open-session tabs** under the top bar (status dot, `project / session`, close button). Tabs persist
+  (max 20, pruned when sessions disappear); switching keeps per-session drafts.
+- **Status bar** (connection, host, working-agent count) and a **command palette** (search icon):
+  every typed word must match, like web.
+- **Workbench** (top-bar icon or palette): a bottom sheet on phones, a 400dp side pane at >= 840dp.
+  Tabs: Artifacts (paged, refreshed every 5 s, images open the gallery), Files (browse, preview text,
+  save, upload new files; never overwrites), Plan, Queue, Agents, Preview (opens approved https
+  origins in the browser; no embedded preview).
+- **Terminal** (top-bar icon or palette): a resizable bottom panel bound to the selected session's
+  host + cwd, never to the agent pane. xterm 5.5 runs in a locked-down WebView (bundled assets only,
+  no file/content access, navigation blocked, bridge limited to input/resize, OSC 52 ignored). An
+  Esc/Tab/Ctrl/arrow row appears with the keyboard. Errors show the server's reason with a manual
+  Retry/Reconnect; nothing retries automatically.
+- **Clean up workspace** (drawer and palette): lists ended or saved sessions idle 30+ days, all
+  unchecked; open tabs and drafts are protected; the server re-checks each session and its
+  per-session reason is shown.
+
+Verified on the API 35 emulator: the e2e fixture gateway (drawer, tabs + draft retention, palette,
+status bar, workbench tabs, error states) and a staging gateway on a copy of the production database
+(pegfall and agentivr terminals: different shells per session, `echo`/`sleep 900 &` survived three
+switches and hide/reopen, agent panes received no input; cleanup refusals shown verbatim). Not yet
+verified: a physical phone, a tablet-width side pane, landscape, font scale 1.3, a successful
+archive (both tried sessions were refused by the server) and file upload/download against a host with
+files enabled.
+
 ## 0.1.20: definite rejection and uncertain-draft recovery
 
 A queue lock or pending interaction can appear between native-state preflight and dispatch. The gateway now marks delivery as attempted only at the adapter call; definite `DeliveryDeferred` rejections return 422 and preserve the draft instead of creating false uncertain delivery. Replaying a failed task cannot be reported as success; genuinely ambiguous native calls remain uncertain.

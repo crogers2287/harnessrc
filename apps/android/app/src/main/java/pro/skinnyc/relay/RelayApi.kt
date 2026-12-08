@@ -106,7 +106,9 @@ class RelayApi(var base: String = DEFAULT_ENDPOINT, var tailnetIp: String = "") 
     }
 
     // Pings fail a half-open socket so the listener reconnects instead of going silently stale.
-    fun websocket(listener: WebSocketListener): WebSocket =
+    fun websocket(listener: WebSocketListener): WebSocket = websocket("/ws", listener)
+
+    fun websocket(path: String, listener: WebSocketListener): WebSocket =
         client.newBuilder().pingInterval(15, TimeUnit.SECONDS).build()
-            .newWebSocket(request("/ws").build(), listener)
+            .newWebSocket(request(path).build(), listener)
 }

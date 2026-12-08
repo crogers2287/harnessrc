@@ -8,6 +8,9 @@ export default ts.config(
       'apps/android/**/build/**',
       'apps/android/.gradle/**',
       'apps/android/app/src/main/assets/rich/**',
+      // Vendored @xterm builds (see assets/terminal/README.md).
+      'apps/android/app/src/main/assets/terminal/xterm.js',
+      'apps/android/app/src/main/assets/terminal/addon-fit.js',
       'artifacts/**',
       'playwright-report/**',
       'test-results/**',

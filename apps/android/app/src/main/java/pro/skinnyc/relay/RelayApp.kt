@@ -101,6 +101,15 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
     var helperOpen by rememberSaveable { mutableStateOf(false) }
     var conversationAgent by rememberSaveable(vm.selected) { mutableStateOf("") }
     var conversationActivity by rememberSaveable(vm.selected) { mutableStateOf(false) }
+    var palette by rememberSaveable { mutableStateOf(false) }
+    var workbench by rememberSaveable { mutableStateOf(false) }
+    var terminal by rememberSaveable { mutableStateOf(false) }
+    var cleanup by rememberSaveable { mutableStateOf(false) }
+    val wide = LocalConfiguration.current.screenWidthDp >= 840
+    LaunchedEffect(vm.selected) { if (vm.selected.isNotBlank()) vm.updateOpenTabs(OpenTabs.open(vm.openTabs, vm.selected)) }
+    LaunchedEffect(vm.sessions) {
+        if (vm.sessions.isNotEmpty()) vm.updateOpenTabs(OpenTabs.prune(vm.openTabs, vm.sessions.map { it.id }.toSet()))
+    }
     LaunchedEffect(vm.commandAction) {
         if (vm.commandAction == "help") quickShortcuts = true
         else if (vm.commandAction.isNotEmpty()) screen = commandScreen(vm.commandAction)
@@ -173,6 +182,8 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
                 var query by rememberSaveable { mutableStateOf("") }
                 var agent by rememberSaveable { mutableStateOf("All") }
                 var showSaved by rememberSaveable { mutableStateOf(false) }
+                var collapsedProjects by rememberSaveable { mutableStateOf("") }
+                val collapsed = collapsedProjects.split('\n').filter { it.isNotEmpty() }.toSet()
                 OutlinedTextField(
                     query,
                     { query = it },
@@ -225,30 +236,15 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                    (if (vm.groupByDir) groupByCwd(rows) else listOf("" to rows)).forEach { (cwd, members) ->
+                    (if (vm.groupByDir) projectGroups(rows, vm.lastOpenedAt) else listOf(ProjectGroup("", "", "", "", rows))).forEach { group ->
+                    val isCollapsed = vm.groupByDir && group.key.replace('\n', ' ') in collapsed
+                    val members = if (isCollapsed) emptyList() else group.sessions
                     if (vm.groupByDir)
-                        stickyHeader(key = "dir:$cwd") {
-                            Row(
-                                Modifier.fillMaxWidth()
-                                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    cwd.trimEnd('/').substringAfterLast('/').ifBlank { "No folder" },
-                                    style = MaterialTheme.typography.titleSmall,
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    cwd,
-                                    Modifier.weight(1f),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text("${members.size}", style = MaterialTheme.typography.labelMedium)
-                            }
+                        stickyHeader(key = "dir:${group.key}") {
+                            ProjectHeader(group, isCollapsed, onToggle = {
+                                val k = group.key.replace('\n', ' ')
+                                collapsedProjects = (if (isCollapsed) collapsed - k else collapsed + k).joinToString("\n")
+                            })
                         }
                     items(members, key = { it.id }) { s ->
                         Column(
@@ -270,7 +266,9 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
                                 )
                                 .padding(horizontal = 14.dp, vertical = 10.dp)
                         ) {
-                            Row {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                StatusDot(dotTone(s))
+                                Spacer(Modifier.width(8.dp))
                                 Text(
                                     s.title,
                                     Modifier.weight(1f),
@@ -322,6 +320,7 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
                     TextButton(onClick = { showSaved = !showSaved }) {
                         Text(if (showSaved) "Hide saved" else "Show saved")
                     }
+                    TextButton(onClick = { cleanup = true; scope.launch { drawer.close() } }) { Text("Clean up") }
                     Spacer(Modifier.weight(1f))
                     ActionIcon(Icons.Outlined.Settings, "Settings") {
                         screen = "settings"
@@ -357,8 +356,9 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
                 "tasks" -> AgentTasksScreen(vm, openQueue = { screen = "queue" }, openSubagents = { screen = "subagents" }) { screen = "" }
                 "queue" -> QueueScreen(vm) { screen = "" }
                 else ->
+                    Row(Modifier.fillMaxSize()) {
                     Column(
-                        Modifier.fillMaxSize()
+                        Modifier.weight(1f).fillMaxHeight()
                             .statusBarsPadding()
                             .navigationBarsPadding()
                             .imePadding()
@@ -394,15 +394,29 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                ActionIcon(Icons.Outlined.Checklist, "Agent tasks") {
-                                    screen = "tasks"
-                                }
-                                ActionIcon(Icons.Outlined.ChatBubbleOutline, "Open Relay helper") { helperOpen = true }
+                                ActionIcon(Icons.Outlined.Search, "Command palette") { palette = true }
+                                ActionIcon(Icons.Outlined.Dashboard, "Workbench", enabled = vm.session != null) { workbench = !workbench }
+                                ActionIcon(Icons.Outlined.Terminal, "Terminal", enabled = vm.session != null) { terminal = !terminal }
                                 ActionIcon(Icons.Outlined.MoreHoriz, "Session details") {
                                     screen = "details"
                                 }
                             }
                         }
+                        if (!keyboard && vm.openTabs.isNotEmpty())
+                            OpenSessionTabs(
+                                vm.sessions,
+                                vm.openTabs,
+                                vm.selected,
+                                onSelect = { id -> vm.choose(id); conversationAgent = "" },
+                                onClose = { id ->
+                                    val (ids, next) = OpenTabs.close(vm.openTabs, id, vm.selected)
+                                    vm.updateOpenTabs(ids)
+                                    when {
+                                        next == null -> scope.launch { drawer.open() }
+                                        next != vm.selected -> { vm.choose(next); conversationAgent = "" }
+                                    }
+                                },
+                            )
                         if (!vm.connected)
                             Row(
                                 Modifier.fillMaxWidth()
@@ -440,14 +454,43 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
                         else conversationState.SaveableStateProvider("${vm.selected}:parent:$conversationActivity") { Chat(vm, Modifier.weight(1f), conversationActivity) }
                         if (vm.error.isNotBlank())
                             ErrorNotice(vm.error, onDismiss = { vm.error = "" })
+                        if (terminal && vm.session != null) TerminalPanel(vm, onHide = { terminal = false })
                         if (vm.session != null && conversationAgent.isEmpty()) {
                             AnswerTray(vm) { screen = "questions" }
                             Composer(vm)
                         }
+                        if (!keyboard)
+                            WorkspaceStatusBar(
+                                vm.connected,
+                                vm.session?.data?.str("hostId")?.ifBlank { null } ?: vm.gatewayName,
+                                vm.sessions.count { it.status == "working" },
+                            )
+                    }
+                    if (workbench && wide && vm.session != null) {
+                        VerticalDivider()
+                        WorkbenchPanel(vm, onClose = { workbench = false }, Modifier.width(400.dp).fillMaxHeight().statusBarsPadding().navigationBarsPadding())
+                    }
                     }
             }
         }
     }
+    if (workbench && !wide && vm.session != null) WorkbenchSheet(vm) { workbench = false }
+    if (palette)
+        CommandPalette(
+            vm.sessions,
+            listOf(
+                PaletteAction("New session") { screen = "new" },
+                PaletteAction("Open workbench", enabled = vm.session != null) { workbench = true },
+                PaletteAction("Open terminal", enabled = vm.session != null) { terminal = true },
+                PaletteAction("Agent tasks", enabled = vm.session != null) { screen = "tasks" },
+                PaletteAction("Relay helper") { helperOpen = true },
+                PaletteAction("Clean up workspace") { cleanup = true },
+                PaletteAction("Settings") { screen = "settings" },
+            ),
+            onChooseSession = { id -> vm.choose(id); screen = ""; conversationAgent = "" },
+            onDismiss = { palette = false },
+        )
+    if (cleanup) WorkspaceCleanupDialog(vm) { cleanup = false }
     if (helperOpen) HelperDrawer(vm, openSession = { id -> vm.choose(id); helperOpen = false; screen = "questions" }) { helperOpen = false }
     }
     if (vm.preparingDownload) AlertDialog(onDismissRequest = vm::cancelDownloadPreparation, title = { Text("Preparing download") }, text = { LinearProgressIndicator(Modifier.fillMaxWidth()) }, confirmButton = {}, dismissButton = { TextButton(onClick = vm::cancelDownloadPreparation) { Text("Cancel") } })
