@@ -598,12 +598,15 @@ fun Chat(vm: RelayModel, modifier: Modifier, activityOnly: Boolean = false) {
     GalleryImagesHost(vm, current.gallery) {
     val rows = remember(current.rows, activityOnly) { if (activityOnly) current.rows.filter { it.grouped } else current.rows }
     val groups = remember(rows, vm.activityDetail, activityOnly) {
-        if (activityOnly) groupRows(rows) else when (vm.activityDetail) {
+        (if (activityOnly) groupRows(rows) else when (vm.activityDetail) {
             "responses" -> rows.filterNot { it.grouped }.map { listOf(it) }
             "everything" -> rows.map { listOf(it) }
             else -> groupRows(rows)
-        }
+        }).map(::RowGroup)
     }
+    val agent = vm.session?.agent ?: "Agent"
+    val env = remember(vm, vm.selected, vm.api.base, agent) { RowEnv(vm, vm.selected, vm.api.base, agent) }
+    val groupedActivity = vm.activityDetail == "grouped"
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var follow by rememberSaveable(vm.selected) { mutableStateOf(true) }
@@ -646,15 +649,29 @@ fun Chat(vm: RelayModel, modifier: Modifier, activityOnly: Boolean = false) {
         ) {
             if (vm.hasOlder)
                 item("older") { TextButton(onClick = vm::older) { Text("Load earlier messages") } }
-            items(groups, key = { it.first().id }) { group ->
-                if (vm.activityDetail == "grouped" && group.first().grouped) ActivityGroup(vm, group)
-                else Message(vm, group.first())
+            items(
+                groups,
+                key = { it.first.id },
+                contentType = { group ->
+                    val row = group.first
+                    when {
+                        groupedActivity && row.grouped -> "activity-group"
+                        row.notice != null -> "notice"
+                        row.activity -> "activity"
+                        row.user -> "user"
+                        else -> "assistant"
+                    }
+                },
+            ) { group ->
+                if (groupedActivity && group.first.grouped) ActivityGroup(group, env)
+                else Message(group.first, env)
             }
             items(
                 vm.interactions.filter {
                     it.str("status") in listOf("pending", "responding", "uncertain")
                 },
                 key = { "question:${it.str("id")}" },
+                contentType = { "question" },
             ) {
                 QuestionCard(vm, it)
             }
@@ -763,7 +780,8 @@ fun Chat(vm: RelayModel, modifier: Modifier, activityOnly: Boolean = false) {
 }
 
 @Composable
-fun Message(vm: RelayModel, row: ChatRow) {
+fun Message(row: ChatRow, env: RowEnv) {
+    val vm = env.host
     val event = row.event
     val user = row.user
     val notice = row.notice
@@ -818,7 +836,7 @@ fun Message(vm: RelayModel, row: ChatRow) {
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-            ToolMediaStrip(vm, listOf(row))
+            ToolMediaStrip(env, remember(row) { listOf(row) })
         }
         return
     }
@@ -845,10 +863,10 @@ fun Message(vm: RelayModel, row: ChatRow) {
             row.parts.forEachIndexed { partIndex, part ->
                 if (part.kind == "openui") RichArtifact(vm, part.text, "${row.id}:$partIndex", row.streaming)
                 else {
-            if (part.text.isNotBlank()) MarkdownText(part.text, vm.api.base) { link ->
+            if (part.text.isNotBlank()) MarkdownText(part.text, env.baseUrl) { link ->
                 val index = native.indexOfFirst { it.str("path") == link || android.net.Uri.encode(it.str("path"), "/") == link }
                 if (index < 0) false else {
-                    saveFile("/api/sessions/${vm.selected}/media/${row.id}/$index", native[index].str("path").substringAfterLast('/'))
+                    saveFile("/api/sessions/${env.sessionId}/media/${row.id}/$index", native[index].str("path").substringAfterLast('/'))
                     true
                 }
             }
@@ -857,23 +875,18 @@ fun Message(vm: RelayModel, row: ChatRow) {
             native.forEachIndexed { index, item ->
                 MediaCard(
                     vm,
-                    "/api/sessions/${vm.selected}/media/${row.id}/$index",
+                    "/api/sessions/${env.sessionId}/media/${row.id}/$index",
                     item.str("path").substringAfterLast('/'),
                     item.str("description"),
-                    Regex("\\.(png|jpe?g|webp|gif|avif)$", RegexOption.IGNORE_CASE)
-                        .containsMatchIn(item.str("path")),
+                    imageFile.containsMatchIn(item.str("path")),
                     galleryKey = "native:${row.id}:$index",
                 )
             }
-            val attached = event.body.optJSONArray("attachments") ?: JSONArray()
-            for (i in 0 until attached.length()) {
-                val value = attached.opt(i)
-                val obj = value as? JSONObject
-                val id = obj?.str("id") ?: value.toString()
-                if (id.matches(Regex("[a-fA-F0-9-]{36}")))
+            val attached = remember(row) { rowAttachments(row) }
+            attached.forEach { (id, obj) ->
                     MediaCard(
                         vm,
-                        "/api/sessions/${vm.selected}/attachments/$id",
+                        "/api/sessions/${env.sessionId}/attachments/$id",
                         obj?.str("name") ?: "Attachment",
                         "",
                         obj?.str("mime")?.startsWith("image/") == true,
@@ -886,7 +899,7 @@ fun Message(vm: RelayModel, row: ChatRow) {
             Column(Modifier.weight(1f)) {
                 if (!user)
                     Text(
-                        vm.session?.agent ?: "Agent",
+                        env.agent,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -902,7 +915,8 @@ fun Message(vm: RelayModel, row: ChatRow) {
 }
 
 @Composable
-fun ActivityGroup(vm: RelayModel, events: List<ChatRow>) {
+fun ActivityGroup(group: RowGroup, env: RowEnv) {
+    val events = group.rows
     var expanded by rememberSaveable(events.first().id) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
         Row(
@@ -926,14 +940,14 @@ fun ActivityGroup(vm: RelayModel, events: List<ChatRow>) {
             )
         }
         if (expanded) Column(Modifier.padding(start = 12.dp)) {
-            events.forEach { event -> key(event.id) { Message(vm, event) } }
-        } else ToolMediaStrip(vm, events)
+            events.forEach { event -> key(event.id) { Message(event, env) } }
+        } else ToolMediaStrip(env, events)
     }
 }
 
 /** Images and videos an agent opened, as tappable tiles under its activity. */
 @Composable
-fun ToolMediaStrip(vm: RelayModel, events: List<ChatRow>) {
+fun ToolMediaStrip(env: RowEnv, events: List<ChatRow>) {
     val items = remember(events) {
         events.filter { it.kind == "tool.invocation" }
             .mapNotNull { e -> conversationFiles(e.kind, e.event.body).firstOrNull()?.let { e to it.str("path") } }
@@ -953,13 +967,13 @@ fun ToolMediaStrip(vm: RelayModel, events: List<ChatRow>) {
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .clickable(onClickLabel = "Open $name") {
                         val key = "native:${event.id}:0"
-                        gallery?.invoke(key, GalleryImage(key, "/api/sessions/${vm.selected}/media/${event.id}/0", name, name))
+                        gallery?.invoke(key, GalleryImage(key, "/api/sessions/${env.sessionId}/media/${event.id}/0", name, name))
                     },
                 contentAlignment = Alignment.Center,
             ) {
                 if (mediaType(path) == "image")
                     AsyncImage(
-                        model = vm.api.base + "/api/sessions/${vm.selected}/media/${event.id}/0",
+                        model = env.baseUrl + "/api/sessions/${env.sessionId}/media/${event.id}/0",
                         contentDescription = name,
                         contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
@@ -968,6 +982,32 @@ fun ToolMediaStrip(vm: RelayModel, events: List<ChatRow>) {
             }
         }
     }
+}
+
+private val imageFile = Regex("\\.(png|jpe?g|webp|gif|avif)$", RegexOption.IGNORE_CASE)
+private val attachmentId = Regex("[a-fA-F0-9-]{36}")
+
+private fun rowAttachments(row: ChatRow): List<Pair<String, JSONObject?>> {
+    val attached = row.event.body.optJSONArray("attachments") ?: return emptyList()
+    return (0 until attached.length()).mapNotNull { i ->
+        val value = attached.opt(i)
+        val obj = value as? JSONObject
+        val id = obj?.str("id") ?: value.toString()
+        if (id.matches(attachmentId)) id to obj else null
+    }
+}
+
+/**
+ * What a conversation row needs from its surroundings, as plain data. [host] is only handed to
+ * media leaf widgets (playback, artifact actions, viewer); rows never read model state from it.
+ */
+@Immutable
+class RowEnv(val host: RelayModel, val sessionId: String, val baseUrl: String, val agent: String)
+
+/** Adjacent activity rows; equal when they hold the same row instances, so unchanged groups skip. */
+@Immutable
+data class RowGroup(val rows: List<ChatRow>) {
+    val first get() = rows.first()
 }
 
 @Composable

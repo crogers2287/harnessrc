@@ -40,10 +40,16 @@ fun GalleryHost(vm: RelayModel, events: List<ChatEvent>, content: @Composable ()
 @Composable
 fun GalleryImagesHost(vm: RelayModel, images: List<GalleryImage>, content: @Composable () -> Unit) {
     var open by remember { mutableStateOf<Pair<List<GalleryImage>, Int>?>(null) }
-    CompositionLocalProvider(LocalGallery provides { key, fallback ->
-        val i = images.indexOfFirst { it.key == key }
-        open = if (i >= 0) images to i else listOf(fallback) to 0
-    }) { content() }
+    // One callback for the host's lifetime: new images must not invalidate every reader.
+    val latest by rememberUpdatedState(images)
+    val show = remember<(String, GalleryImage) -> Unit> {
+        { key, fallback ->
+            val current = latest
+            val i = current.indexOfFirst { it.key == key }
+            open = if (i >= 0) current to i else listOf(fallback) to 0
+        }
+    }
+    CompositionLocalProvider(LocalGallery provides show) { content() }
     open?.let { (list, start) -> GalleryViewer(vm, list, start) { open = null } }
 }
 

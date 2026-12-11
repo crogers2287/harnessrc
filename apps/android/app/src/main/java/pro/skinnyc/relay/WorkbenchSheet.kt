@@ -138,13 +138,15 @@ private fun ArtifactsTab(vm: RelayModel) {
         }
     }
 
+    val agent = vm.session?.agent ?: "Agent"
+    val env = remember(vm, vm.selected, vm.api.base, agent) { RowEnv(vm, vm.selected, vm.api.base, agent) }
     GalleryHost(vm, items) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(items, key = { it.id }) { Message(vm, remember(it) { ChatRow.of(it) }) }
+            items(items, key = { it.id }) { Message(remember(it) { ChatRow.of(it) }, env) }
             val message = error
             if (message != null) {
                 item {
