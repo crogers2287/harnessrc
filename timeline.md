@@ -95,8 +95,8 @@ reduction, recomposition, Markdown, auto-scroll, polling/lifecycle/drafts, motio
 
 **Resolution:** branch `feat/android-fluid`, one commit per step; see docs/ANDROID.md 0.1.45.
 
-**Verification:** `testDebugUnitTest lintDebug assembleDebug` pass per step (unit tests 53 → 69,
-lint warnings only). Emulator check pending (reviewer).
+**Verification:** `testDebugUnitTest lintDebug assembleDebug compileDebugAndroidTestKotlin` pass per
+step (unit tests 53 → 76, lint warnings only). Emulator check pending (reviewer).
 
 ### REQ-007 — Android app looks like the web Workbench — 2026-12-08
 

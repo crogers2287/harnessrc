@@ -14,6 +14,12 @@ Responsiveness work modelled on the Pimote Android client:
   400 ms after typing (sends still commit durably first).
 - Motion: new rows fade/rise in, disclosures animate, Send springs; all off with "Remove animations".
 - Compose BOM 2025.10.00, Coil 2.7.0.
+- Tool calls look like Pimote's: one card per call (invocation and result paired by native call ID)
+  with a kind badge (SHELL/READ/EDIT/WRITE/SEARCH/TOOL), the command or path in mono, running /
+  completed / error status, an output strip, a one-line edit preview with +/- stat, and a bounded
+  scrollable body. Reasoning is a muted "Thinking · N lines · HH:mm" disclosure. "Agent activity · N"
+  groups keep their header (now with kind badges and status) and keep running calls visible while
+  collapsed. The working indicator uses Pimote's status phrases ("Running npm test · 0:42").
 
 ## 0.1.44: Workbench look (2026-12-08)
 

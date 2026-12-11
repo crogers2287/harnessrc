@@ -604,13 +604,14 @@ fun Chat(vm: RelayModel, modifier: Modifier, activityOnly: Boolean = false) {
     val groups = remember(rows, vm.activityDetail, activityOnly) {
         (if (activityOnly) groupRows(rows) else when (vm.activityDetail) {
             "responses" -> rows.filterNot { it.grouped }.map { listOf(it) }
-            "everything" -> rows.map { listOf(it) }
+            "everything" -> groupRows(rows)
             else -> groupRows(rows)
         }).map(::RowGroup)
     }
     val agent = vm.session?.agent ?: "Agent"
     val env = remember(vm, vm.selected, vm.api.base, agent) { RowEnv(vm, vm.selected, vm.api.base, agent) }
     val groupedActivity = vm.activityDetail == "grouped"
+    val activeIds = remember(current.activeTools) { current.activeTools.map { it.id }.toSet() }
     // New rows fade and rise in; rows present when the conversation opened do not.
     val seen = remember(vm.selected) { SeenRows() }
     val now = System.currentTimeMillis()
@@ -686,6 +687,7 @@ fun Chat(vm: RelayModel, modifier: Modifier, activityOnly: Boolean = false) {
                     val row = group.first
                     when {
                         groupedActivity && row.grouped -> "activity-group"
+                        row.grouped -> "activity-run"
                         row.notice != null -> "notice"
                         row.activity -> "activity"
                         row.user -> "user"
@@ -694,8 +696,10 @@ fun Chat(vm: RelayModel, modifier: Modifier, activityOnly: Boolean = false) {
                 },
             ) { group ->
                 EnterOnce(group.first.id in freshKeys) {
-                    if (groupedActivity && group.first.grouped) ActivityGroup(group, env)
-                    else Message(group.first, env)
+                    if (group.first.grouped) {
+                        val active = remember(group, activeIds) { group.rows.filter { it.id in activeIds }.map { it.id }.toSet() }
+                        if (groupedActivity) ActivityGroup(group, env, active) else ActivityRun(group, env, active)
+                    } else Message(group.first, env)
                 }
             }
             items(
@@ -850,35 +854,8 @@ fun Message(row: ChatRow, env: RowEnv) {
         return
     }
     if (row.activity) {
-        var expanded by remember(row.id) { mutableStateOf(false) }
-        Column(Modifier.expandMotion()) {
-            Row(
-                Modifier.fillMaxWidth()
-                    .clip(RoundedCornerShape(4.dp))
-                    .clickable { expanded = !expanded }
-                    .heightIn(min = 48.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    if (expanded) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight,
-                    null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    event.body.str("tool").ifBlank { row.kind.replace('.', ' ') },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (expanded)
-                SelectionContainerCompat {
-                    Text(
-                        row.text.ifBlank { event.body.toString(2) }.take(24000),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            ToolMediaStrip(env, remember(row) { listOf(row) })
-        }
+        // Tool, reasoning, diff and file-change rows use the activity cards (ActivityRows.kt).
+        ActivityRun(remember(row) { RowGroup(listOf(row)) }, env, emptySet())
         return
     }
     val native = row.native
@@ -952,37 +929,6 @@ fun Message(row: ChatRow, env: RowEnv) {
                     .setPrimaryClip(ClipData.newPlainText("Message", text))
             }
         }
-    }
-}
-
-@Composable
-fun ActivityGroup(group: RowGroup, env: RowEnv) {
-    val events = group.rows
-    var expanded by rememberSaveable(events.first().id) { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().expandMotion()) {
-        Row(
-            Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(4.dp))
-                .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
-                .clickable(role = androidx.compose.ui.semantics.Role.Button) { expanded = !expanded }
-                .heightIn(min = 48.dp)
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                if (expanded) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight,
-                null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                "Agent activity · ${events.size}",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (expanded) Column(Modifier.padding(start = 12.dp)) {
-            events.forEach { event -> key(event.id) { Message(event, env) } }
-        } else ToolMediaStrip(env, events)
     }
 }
 
