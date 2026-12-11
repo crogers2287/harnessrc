@@ -30,6 +30,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
@@ -609,6 +611,11 @@ fun Chat(vm: RelayModel, modifier: Modifier, activityOnly: Boolean = false) {
     val agent = vm.session?.agent ?: "Agent"
     val env = remember(vm, vm.selected, vm.api.base, agent) { RowEnv(vm, vm.selected, vm.api.base, agent) }
     val groupedActivity = vm.activityDetail == "grouped"
+    // New rows fade and rise in; rows present when the conversation opened do not.
+    val seen = remember(vm.selected) { SeenRows() }
+    val now = System.currentTimeMillis()
+    val freshKeys = groups.asReversed().asSequence().take(8).filter { seen.fresh(it.first, now) }.map { it.first.id }.toSet()
+    SideEffect { seen.record(rows, now) }
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var follow by rememberSaveable(vm.selected) { mutableStateOf(true) }
@@ -686,8 +693,10 @@ fun Chat(vm: RelayModel, modifier: Modifier, activityOnly: Boolean = false) {
                     }
                 },
             ) { group ->
-                if (groupedActivity && group.first.grouped) ActivityGroup(group, env)
-                else Message(group.first, env)
+                EnterOnce(group.first.id in freshKeys) {
+                    if (groupedActivity && group.first.grouped) ActivityGroup(group, env)
+                    else Message(group.first, env)
+                }
             }
             items(
                 vm.interactions.filter {
@@ -700,6 +709,8 @@ fun Chat(vm: RelayModel, modifier: Modifier, activityOnly: Boolean = false) {
             }
             vm.outgoing?.let { pending ->
                 item("delivery") {
+                    // The sent message shows at once, before the gateway answers.
+                    EnterOnce(pending.str("state") == "sending") {
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant,
@@ -746,6 +757,7 @@ fun Chat(vm: RelayModel, modifier: Modifier, activityOnly: Boolean = false) {
                             )
                         }
                     }
+                    }
                 }
             }
             if (vm.session?.busy == true)
@@ -783,7 +795,12 @@ fun Chat(vm: RelayModel, modifier: Modifier, activityOnly: Boolean = false) {
                     }
                 }
         }
-        if (list.canScrollForward)
+        androidx.compose.animation.AnimatedVisibility(
+            list.canScrollForward,
+            Modifier.align(Alignment.BottomEnd),
+            enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.scaleIn(initialScale = 0.8f),
+            exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.scaleOut(targetScale = 0.8f),
+        ) {
             SmallFloatingActionButton(
                 onClick = {
                     follow = true
@@ -793,11 +810,12 @@ fun Chat(vm: RelayModel, modifier: Modifier, activityOnly: Boolean = false) {
                         )
                     }
                 },
-                modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
+                modifier = Modifier.padding(12.dp),
                 containerColor = MaterialTheme.colorScheme.surfaceVariant,
             ) {
                 Icon(Icons.Outlined.ArrowDownward, "Latest messages")
             }
+        }
     }
     }
 }
@@ -810,7 +828,7 @@ fun Message(row: ChatRow, env: RowEnv) {
     val notice = row.notice
     if (notice != null) {
         var expanded by remember(row.id) { mutableStateOf(false) }
-        Column {
+        Column(Modifier.expandMotion()) {
             TextButton(onClick = { expanded = !expanded }) {
                 Icon(if (expanded) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight, null)
                 Text(notice.title)
@@ -833,7 +851,7 @@ fun Message(row: ChatRow, env: RowEnv) {
     }
     if (row.activity) {
         var expanded by remember(row.id) { mutableStateOf(false) }
-        Column {
+        Column(Modifier.expandMotion()) {
             Row(
                 Modifier.fillMaxWidth()
                     .clip(RoundedCornerShape(4.dp))
@@ -941,7 +959,7 @@ fun Message(row: ChatRow, env: RowEnv) {
 fun ActivityGroup(group: RowGroup, env: RowEnv) {
     val events = group.rows
     var expanded by rememberSaveable(events.first().id) { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth()) {
+    Column(Modifier.fillMaxWidth().expandMotion()) {
         Row(
             Modifier.fillMaxWidth()
                 .clip(RoundedCornerShape(4.dp))
@@ -1473,8 +1491,19 @@ fun Composer(vm: RelayModel) {
                         }
                     }
                 }
+                // A springy press and a settle when the button becomes ready (Pimote's send motion).
+                val sendPress = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                val pressed by sendPress.collectIsPressedAsState()
+                val ready = vm.draft.isNotBlank() || vm.attachments.isNotEmpty() || showStop
+                val reduced = rememberReducedMotion()
+                val sendScale by androidx.compose.animation.core.animateFloatAsState(
+                    when { reduced -> 1f; pressed -> 0.9f; ready -> 1f; else -> 0.94f },
+                    androidx.compose.animation.core.spring(dampingRatio = 0.45f, stiffness = androidx.compose.animation.core.Spring.StiffnessMedium),
+                    label = "send",
+                )
                 Button(
                     onClick = { if (showStop) vm.command("/esc", preserveDraft = true) else vm.send(mode) },
+                    interactionSource = sendPress,
                     enabled =
                         if (showStop) !vm.working && !vm.sending else
                         (mode in modes || (isSlashCommand(vm.draft) && vm.session?.can("sendMessage") == true)) &&
@@ -1485,7 +1514,7 @@ fun Composer(vm: RelayModel) {
                             vm.uploading == 0 &&
                             (vm.draft.isNotBlank() || vm.attachments.isNotEmpty()) &&
                             vm.outgoing?.str("state") != "uncertain",
-                    modifier = Modifier.heightIn(min = 36.dp).semantics {
+                    modifier = Modifier.heightIn(min = 36.dp).graphicsLayer { scaleX = sendScale; scaleY = sendScale }.semantics {
                         contentDescription = if (showStop) "Stop turn" else "${mode.replaceFirstChar { it.uppercase() }} instruction"
                     },
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
