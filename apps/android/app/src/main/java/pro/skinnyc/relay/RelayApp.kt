@@ -58,6 +58,7 @@ import io.noties.markwon.Markwon
 import io.noties.markwon.ext.strikethrough.StrikethroughPlugin
 import io.noties.markwon.ext.tables.TablePlugin
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.conflate
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -863,7 +864,7 @@ fun Message(row: ChatRow, env: RowEnv) {
             row.parts.forEachIndexed { partIndex, part ->
                 if (part.kind == "openui") RichArtifact(vm, part.text, "${row.id}:$partIndex", row.streaming)
                 else {
-            if (part.text.isNotBlank()) MarkdownText(part.text, env.baseUrl) { link ->
+            if (part.text.isNotBlank()) MarkdownText(part.text, env.baseUrl, streaming = row.streaming) { link ->
                 val index = native.indexOfFirst { it.str("path") == link || android.net.Uri.encode(it.str("path"), "/") == link }
                 if (index < 0) false else {
                     saveFile("/api/sessions/${env.sessionId}/media/${row.id}/$index", native[index].str("path").substringAfterLast('/'))
@@ -1028,28 +1029,91 @@ fun SelectionContainerCompat(content: @Composable () -> Unit) {
     androidx.compose.foundation.text.selection.SelectionContainer(content = content)
 }
 
-@Composable
-fun MarkdownText(text: String, baseUrl: String = RelayApi.DEFAULT_ENDPOINT, onNativeLink: (String) -> Boolean = { false }) {
-    val context = LocalContext.current
-    val nativeLink by rememberUpdatedState(onNativeLink)
-    val renderer =
-        remember(context, baseUrl) {
-            Markwon.builder(context)
-                .usePlugin(
-                    object : io.noties.markwon.AbstractMarkwonPlugin() {
-                        override fun configureConfiguration(
-                            builder: io.noties.markwon.MarkwonConfiguration.Builder
-                        ) {
-                            builder.linkResolver { view, link ->
-                                if (!nativeLink(link)) openChatLink(view.context, baseUrl, link)
-                            }
+/** One Markwon for the whole app; links dispatch through the view that was tapped. */
+object RelayMarkdown {
+    @Volatile private var instance: Markwon? = null
+
+    fun get(context: Context): Markwon =
+        instance ?: synchronized(this) {
+            instance ?: build(context.applicationContext).also { instance = it }
+        }
+
+    private fun build(context: Context): Markwon =
+        Markwon.builder(context)
+            .usePlugin(
+                object : io.noties.markwon.AbstractMarkwonPlugin() {
+                    override fun configureConfiguration(
+                        builder: io.noties.markwon.MarkwonConfiguration.Builder
+                    ) {
+                        builder.linkResolver { view, link ->
+                            val markdown = view as? SelectableMarkdownView
+                            if (markdown == null) openChatLink(view.context, RelayApi.DEFAULT_ENDPOINT, link)
+                            else if (!markdown.nativeLink(link)) openChatLink(view.context, markdown.linkBase, link)
                         }
                     }
-                )
-                .usePlugin(TablePlugin.create(context))
-                .usePlugin(StrikethroughPlugin.create())
-                .build()
+                }
+            )
+            .usePlugin(TablePlugin.create(context))
+            .usePlugin(StrikethroughPlugin.create())
+            .build()
+}
+
+/**
+ * Markdown in a native TextView. A [streaming] reply is split into top-level blocks: closed blocks
+ * are set once and never re-parsed, and only the trailing open block re-renders, off the main
+ * thread and at most every 50 ms.
+ */
+@Composable
+fun MarkdownText(
+    text: String,
+    baseUrl: String = RelayApi.DEFAULT_ENDPOINT,
+    streaming: Boolean = false,
+    onNativeLink: (String) -> Boolean = { false },
+) {
+    if (!streaming) {
+        MarkdownBlock(text, baseUrl, onNativeLink)
+        return
+    }
+    val blocks = remember(text) { splitMarkdownBlocks(text) }
+    val tail = blocks.lastOrNull().orEmpty()
+    val context = LocalContext.current
+    val latestTail by rememberUpdatedState(tail)
+    var rendered by remember { mutableStateOf<Pair<String, android.text.Spanned>?>(null) }
+    LaunchedEffect(context) {
+        val markwon = RelayMarkdown.get(context)
+        snapshotFlow { latestTail }
+            .conflate()
+            .collect { value ->
+                if (value.isNotEmpty() && value != rendered?.first)
+                    rendered = value to withContext(Dispatchers.Default) { markwon.toMarkdown(value) }
+                delay(50)
+            }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        blocks.forEachIndexed { index, block ->
+            key(index) {
+                if (index < blocks.lastIndex) MarkdownBlock(block, baseUrl, onNativeLink)
+                else {
+                    // The last parsed tail is shown while it is still a prefix of the live tail;
+                    // a block that just opened renders directly once.
+                    val ready = rendered?.takeIf { block.startsWith(it.first) }
+                    MarkdownBlock(ready?.first ?: block, baseUrl, onNativeLink, ready?.second)
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun MarkdownBlock(
+    text: String,
+    baseUrl: String,
+    onNativeLink: (String) -> Boolean,
+    parsed: android.text.Spanned? = null,
+) {
+    val context = LocalContext.current
+    val nativeLink by rememberUpdatedState(onNativeLink)
+    val renderer = remember(context) { RelayMarkdown.get(context) }
     val color = MaterialTheme.colorScheme.onSurface.toArgb()
     val scaledTextPx = with(LocalDensity.current) { 17.sp.toPx() }
     AndroidView(
@@ -1062,10 +1126,12 @@ fun MarkdownText(text: String, baseUrl: String = RelayApi.DEFAULT_ENDPOINT, onNa
         },
         modifier = Modifier.fillMaxWidth(),
         update = { view ->
-            view.setTextColor(color)
-            view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, scaledTextPx)
+            view.linkBase = baseUrl
+            view.nativeLink = { link -> nativeLink(link) }
+            if (view.currentTextColor != color) view.setTextColor(color)
+            if (view.textSize != scaledTextPx) view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, scaledTextPx)
             if (view.tag != text) {
-                renderer.setMarkdown(view, text)
+                if (parsed != null) renderer.setParsedMarkdown(view, parsed) else renderer.setMarkdown(view, text)
                 view.tag = text
             }
         },
