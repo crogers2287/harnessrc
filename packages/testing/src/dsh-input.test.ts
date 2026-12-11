@@ -220,7 +220,8 @@ test('DSH interruption checks native session and acknowledgement without sending
       [
         {
           method: 'session/cancel',
-          args: { sessionId: f.session.nativeSessionId },
+          // Live DSH maps arguments by parameter name: cancel(request).
+          args: { request: { sessionId: f.session.nativeSessionId } },
         },
       ],
     );
@@ -234,5 +235,36 @@ test('DSH interruption checks native session and acknowledgement without sending
     assert.equal(calls.filter((c) => c.method === 'session/cancel').length, 2);
   } finally {
     await f.close();
+  }
+});
+
+test('DSH file download follows only the same-route version redirect', async () => {
+  const body = '<html>scrapbot</html>';
+  const seen: string[] = [];
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    seen.push(url.pathname + url.search);
+    if (req.headers.cookie !== 'dsh-auth-x=1') return res.writeHead(401).end();
+    const path = url.searchParams.get('path') ?? '';
+    if (path.endsWith('elsewhere.html'))
+      return res.writeHead(302, { location: 'http://example.invalid/api/file?path=' + encodeURIComponent(path) }).end();
+    if (path.endsWith('swap.html'))
+      return res.writeHead(302, { location: '/api/file?path=%2Fetc%2Fpasswd&v=1' }).end();
+    if (!url.searchParams.has('v'))
+      return res.writeHead(302, { location: `?path=${encodeURIComponent(path)}&v=64512%3A1%3A21` }).end();
+    res.writeHead(200, { 'content-type': 'text/html' }).end(body);
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const port = (server.address() as { port: number }).port;
+  const client = new DshClient(`http://127.0.0.1:${port}`, async () => 'dsh-auth-x=1');
+  try {
+    const file = await client.file('/home/user/learnbench/scrapbot.html');
+    assert.equal(file.bytes.toString(), body);
+    assert.equal(file.mime, 'text/html');
+    assert.equal(seen.length, 2);
+    await assert.rejects(client.file('/home/user/elsewhere.html'), /redirect refused/);
+    await assert.rejects(client.file('/home/user/swap.html'), /redirect refused/);
+  } finally {
+    server.close();
   }
 });

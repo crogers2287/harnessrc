@@ -72,11 +72,26 @@ export class DshClient {
   async file(path: string) {
     const url = new URL('/api/file', this.endpoint);
     url.searchParams.set('path', path);
-    const response = await fetch(url, {
-      headers: { Cookie: await this.credential() },
-      redirect: 'error',
-      signal: AbortSignal.timeout(30000),
-    });
+    const get = async (target: URL) =>
+      fetch(target, {
+        headers: { Cookie: await this.credential() },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(30000),
+      });
+    let response = await get(url);
+    // DSH redirects once to the same route with a content-version tag (`v`).
+    // Follow only that exact redirect, never another origin, route or path.
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      const next = new URL(response.headers.get('location') ?? '', url);
+      await response.body?.cancel();
+      if (
+        next.origin !== url.origin ||
+        next.pathname !== '/api/file' ||
+        next.searchParams.get('path') !== path
+      )
+        throw new Error('DSH file redirect refused');
+      response = await get(next);
+    }
     if (!response.ok) throw new Error(`DSH file unavailable (${response.status})`);
     const max = 20 * 1024 * 1024;
     if (Number(response.headers.get('content-length')) > max) {

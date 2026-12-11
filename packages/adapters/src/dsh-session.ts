@@ -378,7 +378,9 @@ export class DshAdapter implements Adapter {
     const status = await this.turnState(s);
     if (!['working', 'blocked'].includes(status))
       throw new Error('There is no active turn to stop.');
-    const result = await this.native.call('session/cancel', { sessionId: s.nativeSessionId });
+    const result = await this.native.call('session/cancel', {
+      request: { sessionId: s.nativeSessionId },
+    });
     if (!result || (result as { accepted?: boolean }).accepted !== true)
       throw new Error('DSH did not acknowledge cancellation. Refresh before trying again.');
   }
