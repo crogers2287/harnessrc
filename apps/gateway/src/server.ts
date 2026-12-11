@@ -564,7 +564,7 @@ export async function createGateway(
           diagnostic: h.diagnostic,
         },
       })),
-      ...[...runtime.zcodeHosts.values()].map((h) => ({
+      ...[...runtime.zcodeHosts.values(), ...runtime.piStudioHosts.values()].map((h) => ({
         host: {
           id: h.config.id,
           name: h.config.name,

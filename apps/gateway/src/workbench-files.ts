@@ -48,7 +48,7 @@ export function registerWorkbenchFiles(app:FastifyInstance,store:Store,runtime:R
     if(!context||terminalContextKey(context)!==expected)throw fail('Selected project context changed; reload');
     if(process.platform!=='linux'||!config.workbenchFileHosts?.includes(session.hostId)||
       !config.hosts.some(h=>h.id===session.hostId&&h.localFiles)||!client?.host.connected||
-      !session.connected||!path.isAbsolute(session.cwd)||runtime.dshHosts.has(session.hostId)||runtime.zcodeHosts.has(session.hostId))
+      !session.connected||!path.isAbsolute(session.cwd)||runtime.dshHosts.has(session.hostId)||runtime.zcodeHosts.has(session.hostId)||runtime.piStudioHosts.has(session.hostId))
       throw fail('Project filesystem is unavailable on this host');
     await runtime.assertBinding(session);
     const native=await client.assertBinding(session);

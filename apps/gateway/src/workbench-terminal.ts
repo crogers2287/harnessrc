@@ -37,7 +37,8 @@ export function registerWorkbenchTerminals(app: FastifyInstance, store: Store, r
     const context = terminalContext(session);
     const client = runtime.clients.get(session.hostId);
     if (!context || !session.connected || !client?.host.connected || !allowed.has(session.hostId)
-      || runtime.dshHosts.has(session.hostId) || runtime.zcodeHosts.has(session.hostId))
+      || runtime.dshHosts.has(session.hostId) || runtime.zcodeHosts.has(session.hostId)
+      || runtime.piStudioHosts.has(session.hostId))
       throw fail('Dedicated terminal unavailable for this session or host');
     return { session, context, client, key: terminalContextKey(context) };
   };

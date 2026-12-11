@@ -121,6 +121,7 @@ export const interactionInputSchema = z.object({
     'mock',
     'dsh-native',
     'zcode-native',
+    'pi-studio-ui',
   ]),
   metadata: z.record(z.string(), z.unknown()).default({}),
 });
