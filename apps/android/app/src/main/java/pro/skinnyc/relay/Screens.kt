@@ -26,6 +26,7 @@ import coil.compose.AsyncImage
 import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.*
+import androidx.lifecycle.repeatOnLifecycle
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -126,8 +127,7 @@ fun MediaCard(vm: RelayModel, path: String, name: String, description: String, i
 @Composable
 fun QuestionCard(vm: RelayModel, request: JSONObject) {
     val id = request.str("id")
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(id) { while (true) { delay(1000); now = System.currentTimeMillis() } }
+    val now = rememberClockUntil(listOf(request.str("expiresAt")))
     val active =
         request.str("status") == "pending" &&
             runCatching { Instant.parse(request.str("expiresAt")).toEpochMilli() > now }
@@ -737,7 +737,10 @@ fun ChoiceField(
 
 @Composable
 fun AgentTasksScreen(vm: RelayModel, openQueue: () -> Unit, openSubagents: () -> Unit, back: () -> Unit) {
-    LaunchedEffect(vm.selected) { while (true) { vm.refreshGoal(); delay(5000) } }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(vm.selected, lifecycle) {
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) { while (true) { vm.refreshGoal(); delay(5000) } }
+    }
     Page("Agent tasks", back) {
         Text("${vm.session?.title.orEmpty()} · ${vm.session?.agent.orEmpty()}", style = MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick = openSubagents, modifier = Modifier.heightIn(min = 48.dp)) { Text("Sub-agent conversations") }

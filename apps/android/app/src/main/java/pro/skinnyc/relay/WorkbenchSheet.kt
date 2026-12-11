@@ -22,6 +22,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -112,10 +113,13 @@ private fun ArtifactsTab(vm: RelayModel) {
         loading = false
     }
 
-    LaunchedEffect(vm.selected) {
-        while (true) {
-            refreshFirstPage()
-            delay(5000)
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(vm.selected, lifecycle) {
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (true) {
+                refreshFirstPage()
+                delay(5000)
+            }
         }
     }
 

@@ -248,6 +248,8 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
     private val uploadSlots = kotlinx.coroutines.sync.Semaphore(2)
     private var socket: WebSocket? = null
     @Volatile private var lastMessage = 0L
+    private var lastEventFrame = 0L
+    private var lastHistoryRead = 0L
     private var foreground = false
     private var retry: Job? = null
     private var refresh: Job? = null
@@ -271,6 +273,10 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
 
     fun start() {
         if (foreground || !configured) { if (!configured) loading = false; return }
+        // A socket kept open through a short background stint missed nothing: no full refresh.
+        closing?.cancel()
+        closing = null
+        val warm = socket != null && connected
         foreground = true
         if (selectionKey == "session") RelayNotifications.visibleSession = selected
         markOpened(selected)
@@ -280,28 +286,46 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
                 delay(3000)
                 // The gateway pushes at least every 10s; prolonged silence means a dead socket.
                 if (socket != null && System.currentTimeMillis() - lastMessage > 25000) socket?.cancel()
-                if (connected && session?.harness == "dsh" && session?.status == "working") detail(selected)
+                // Live terminal output is only shown under a running tool; it is not pushed.
+                if (connected && session?.harness == "dsh" && session?.status == "working" && chat.value.activeTools.isNotEmpty()) detail(selected)
             }
         }
         conversationPoll?.cancel()
         conversationPoll = viewModelScope.launch {
             while (foreground) {
-                delay(10000)
-                loadCurrent()
+                delay(2000)
+                // History reads recover frames a healthy socket may still have dropped, but never
+                // while events are streaming in, and at most every 10s.
+                val now = System.currentTimeMillis()
+                if (now - lastHistoryRead >= 10000 && (!connected || now - lastEventFrame >= 10000)) loadCurrent()
             }
         }
         viewModelScope.launch {
-            refreshSessions()
+            if (!warm) refreshSessions()
             connect()
         }
     }
 
-    fun stop() {
+    private var closing: Job? = null
+
+    /** Leaves the socket open briefly so a quick app switch resumes without a full refresh. */
+    fun stop(immediate: Boolean = false) {
         foreground = false
         terminalPoll?.cancel()
         conversationPoll?.cancel()
         if (selectionKey == "session") RelayNotifications.visibleSession = null
         retry?.cancel()
+        flushDraft()
+        closing?.cancel()
+        closing = null
+        if (immediate || socket == null) closeSocket()
+        else closing = viewModelScope.launch {
+            delay(30000)
+            if (!foreground) closeSocket()
+        }
+    }
+
+    private fun closeSocket() {
         socket?.close(1000, "Background")
         socket = null
         connected = false
@@ -347,6 +371,7 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
                                 val session = event.data.str("sessionId")
                                 viewModelScope.launch {
                                     if (socket !== ws || session != selected) return@launch
+                                    lastEventFrame = System.currentTimeMillis()
                                     chatOps.trySend(ChatOp.Merge(session, listOf(event)))
                                 }
                             }
@@ -458,6 +483,9 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
     }
 
     private fun saveDraft(durable: Boolean = false): Boolean {
+        // Any explicit save covers a pending debounced one.
+        draftSave?.cancel()
+        draftSave = null
         if (selected.isBlank()) return false
         val editor =
             prefs
@@ -478,11 +506,27 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
         return true
     }
 
+    private var draftSave: Job? = null
+
+    /** Keystrokes update the draft at once; persisting it is debounced off the typing path. */
     fun edit(text: String) {
         commandNotice = ""
         draftRevision++
         draft = text
-        saveDraft()
+        draftSave?.cancel()
+        draftSave = viewModelScope.launch {
+            delay(400)
+            draftSave = null
+            saveDraft()
+        }
+    }
+
+    private fun flushDraft() {
+        if (draftSave?.isActive == true) {
+            draftSave?.cancel()
+            draftSave = null
+            saveDraft()
+        }
     }
 
     fun removeAttachment(id: String) {
@@ -490,9 +534,12 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
         saveDraft()
     }
 
+    private var cachedRevision = ""
+
     suspend fun loadCurrent(older: Boolean = false) {
         val id = selected
         if (id.isBlank()) return
+        if (!older) lastHistoryRead = System.currentTimeMillis()
         try {
             val before =
                 if (older) events.minOfOrNull { it.sequence } ?: Long.MAX_VALUE
@@ -506,9 +553,13 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
             if (selected != id) return
             reconcileOutgoingEcho(id)
             if (older || merged.events.size <= 100) hasOlder = rows.size == 100
-            withContext(Dispatchers.IO) {
-                cachedConversation(id)
-                    .writeText(JSONArray(merged.events.takeLast(200).map { it.data }).toString())
+            val revision = "$id:${merged.revision}"
+            if (revision != cachedRevision) {
+                val file = cachedConversation(id)
+                withContext(Dispatchers.IO) {
+                    file.writeText(JSONArray(merged.events.takeLast(200).map { it.data }).toString())
+                }
+                cachedRevision = revision
             }
             detail(id)
         } catch (e: Exception) {
@@ -956,7 +1007,7 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
         validateTailnetIp(ip)
         saveDraft()
         cancelVoice()
-        stop()
+        stop(immediate = true)
         viewModelScope.coroutineContext.cancelChildren()
         api.client.dispatcher.cancelAll()
         val changed = origin != api.base
@@ -1052,7 +1103,7 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
     }
 
     override fun onCleared() {
-        stop()
+        stop(immediate = true)
         cancelVoice()
         chatScope.cancel()
     }
