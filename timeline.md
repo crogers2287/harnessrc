@@ -87,6 +87,17 @@ so density comes from layout. Later phases: phone bottom bar, tablet rail, launc
 - Rollback: `ln -sfn ~/.local/share/relay/releases/711468a ~/.local/share/relay/current.next && mv -Tf ~/.local/share/relay/current.next ~/.local/share/relay/current && cp ~/.config/relay/config.json.bak-20261207-225211 ~/.config/relay/config.json && systemctl --user restart relay.service` (migration 015 table is harmless to 711468a).
 - Known gaps: live preview needs a separate approved HTTPS origin (none configured); no GoDex session exists on fred (switching verified pegfall↔agentivr); mobile composer wraps to two rows when a model name is shown.
 
+### REQ-008 — Android app as fluid as Pimote — 2026-12-11
+
+**Request:** make the Relay Android app feel as responsive and fluid as Pimote (steps A–H: off-main
+reduction, recomposition, Markdown, auto-scroll, polling/lifecycle/drafts, motion, dependency bumps,
+0.1.45); then port Pimote's tool-call/reasoning/activity presentation (step I).
+
+**Resolution:** branch `feat/android-fluid`, one commit per step; see docs/ANDROID.md 0.1.45.
+
+**Verification:** `testDebugUnitTest lintDebug assembleDebug` pass per step (unit tests 53 → 69,
+lint warnings only). Emulator check pending (reviewer).
+
 ### REQ-007 — Android app looks like the web Workbench — 2026-12-08
 
 **Request:** "works great, but i need it to look and feel like the new webapp as well" (after installing 0.1.43).

@@ -1,5 +1,20 @@
 # Relay for Android
 
+## 0.1.45: Fluid conversation (2026-12-11)
+
+Responsiveness work modelled on the Pimote Android client:
+
+- Websocket frames are parsed on the socket thread and reduced off the main thread
+  (`ConversationStore.kt`); a streamed token only rewrites the row it extends, unchanged rows skip
+  recomposition, and display text is precomputed.
+- One app-wide Markwon; streaming replies re-render only their trailing Markdown block, off the main
+  thread, at most every 50 ms.
+- Follow-bottom auto-scroll without the 60 ms lag-then-jump; scrolling back to the bottom resumes it.
+- No history refetch while events stream in; the socket survives 30 s in the background; drafts persist
+  400 ms after typing (sends still commit durably first).
+- Motion: new rows fade/rise in, disclosures animate, Send springs; all off with "Remove animations".
+- Compose BOM 2025.10.00, Coil 2.7.0.
+
 ## 0.1.44: Workbench look (2026-12-08)
 
 The app now uses the web Workbench's design tokens (`--wb-*` in `apps/web/src/workbench.css`,
