@@ -19,6 +19,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
@@ -622,17 +623,38 @@ fun Chat(vm: RelayModel, modifier: Modifier, activityOnly: Boolean = false) {
                 }
             }
         }
-    LaunchedEffect(
-        rows.lastOrNull()?.id,
-        rows.lastOrNull()?.text,
-        vm.interactions.map { it.str("id") to it.str("status") },
-        vm.session?.status,
-    ) {
-        if (follow) {
-            delay(60)
-            if (follow && !list.isScrollInProgress && list.layoutInfo.totalItemsCount > 0)
-                list.scrollToItem(list.layoutInfo.totalItemsCount - 1)
+    // Follow-bottom (Pimote's TimelineList approach): any growth of the content (new rows, a
+    // streaming row getting longer, cards appearing or expanding) re-pins the bottom in the next
+    // frame, with no debounce. Only the reader detaches; returning near the bottom re-attaches.
+    val threshold = with(LocalDensity.current) { 64.dp.toPx() }
+    val nearBottom by remember(list) {
+        derivedStateOf {
+            val info = list.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull() ?: return@derivedStateOf true
+            last.index == info.totalItemsCount - 1 && last.offset + last.size <= info.viewportEndOffset + threshold
         }
+    }
+    val latestRows by rememberUpdatedState(rows)
+    val growth by remember(list) {
+        derivedStateOf {
+            val info = list.layoutInfo
+            val tail = info.visibleItemsInfo.lastOrNull()
+            listOf(latestRows.size, latestRows.lastOrNull()?.text?.length ?: 0, info.totalItemsCount, tail?.index ?: -1, tail?.size ?: 0)
+        }
+    }
+    LaunchedEffect(list) {
+        snapshotFlow { growth to follow }.collect { (_, following) ->
+            val count = list.layoutInfo.totalItemsCount
+            if (following && count > 0 && !list.isScrollInProgress) {
+                list.scrollToItem(count - 1)
+                list.scrollBy(1_000_000f) // clamped to the end of the last item
+            }
+        }
+    }
+    LaunchedEffect(list) {
+        // A scroll or fling that settles near the bottom resumes following; a plain tap (for
+        // example to select text) keeps it paused.
+        snapshotFlow { list.isScrollInProgress }.collect { scrolling -> if (!scrolling && nearBottom) follow = true }
     }
     Box(modifier.fillMaxWidth()) {
         LazyColumn(
