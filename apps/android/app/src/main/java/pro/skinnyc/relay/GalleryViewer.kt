@@ -163,7 +163,7 @@ fun GalleryViewer(vm: RelayModel, images: List<GalleryImage>, startIndex: Int, o
                 HorizontalPager(
                     state = pager,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
-                    beyondBoundsPageCount = 1,
+                    beyondViewportPageCount = 1,
                     userScrollEnabled = !zoomed,
                     key = { images[it].key }
                 ) { pageIndex ->
