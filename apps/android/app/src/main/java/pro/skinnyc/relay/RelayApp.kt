@@ -52,6 +52,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import io.noties.markwon.Markwon
 import io.noties.markwon.ext.strikethrough.StrikethroughPlugin
@@ -592,13 +593,15 @@ fun ErrorNotice(text: String, onDismiss: () -> Unit) {
 
 @Composable
 fun Chat(vm: RelayModel, modifier: Modifier, activityOnly: Boolean = false) {
-    GalleryHost(vm) {
-    val rows = remember(vm.events, activityOnly) { conversationRows(vm.events).filter { !activityOnly || isGroupedActivity(it) } }
+    val chat by vm.chat.collectAsStateWithLifecycle()
+    val current = chat.takeIf { it.sessionId == vm.selected } ?: ChatSnapshot.EMPTY
+    GalleryImagesHost(vm, current.gallery) {
+    val rows = remember(current.rows, activityOnly) { if (activityOnly) current.rows.filter { it.grouped } else current.rows }
     val groups = remember(rows, vm.activityDetail, activityOnly) {
-        if (activityOnly) groupConversationActivity(rows) else when (vm.activityDetail) {
-            "responses" -> rows.filterNot { isGroupedActivity(it) }.map { listOf(it) }
+        if (activityOnly) groupRows(rows) else when (vm.activityDetail) {
+            "responses" -> rows.filterNot { it.grouped }.map { listOf(it) }
             "everything" -> rows.map { listOf(it) }
-            else -> groupConversationActivity(rows)
+            else -> groupRows(rows)
         }
     }
     val list = rememberLazyListState()
@@ -644,7 +647,7 @@ fun Chat(vm: RelayModel, modifier: Modifier, activityOnly: Boolean = false) {
             if (vm.hasOlder)
                 item("older") { TextButton(onClick = vm::older) { Text("Load earlier messages") } }
             items(groups, key = { it.first().id }) { group ->
-                if (vm.activityDetail == "grouped" && isGroupedActivity(group.first())) ActivityGroup(vm, group)
+                if (vm.activityDetail == "grouped" && group.first().grouped) ActivityGroup(vm, group)
                 else Message(vm, group.first())
             }
             items(
@@ -707,7 +710,7 @@ fun Chat(vm: RelayModel, modifier: Modifier, activityOnly: Boolean = false) {
             }
             if (vm.session?.busy == true)
                 item("working") {
-                    ActiveToolActivity(vm)
+                    ActiveToolActivity(vm, current.activeTools)
 
                 }
             if (rows.isEmpty())
@@ -760,18 +763,19 @@ fun Chat(vm: RelayModel, modifier: Modifier, activityOnly: Boolean = false) {
 }
 
 @Composable
-fun Message(vm: RelayModel, event: ChatEvent) {
-    val user = event.kind == "user.message"
-    val notice = if (user) compactNotice(event.text, event.body.optBoolean("compactSummary")) ?: taskNotice(event.text) else null
+fun Message(vm: RelayModel, row: ChatRow) {
+    val event = row.event
+    val user = row.user
+    val notice = row.notice
     if (notice != null) {
-        var expanded by remember(event.id) { mutableStateOf(false) }
+        var expanded by remember(row.id) { mutableStateOf(false) }
         Column {
             TextButton(onClick = { expanded = !expanded }) {
                 Icon(if (expanded) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight, null)
                 Text(notice.title)
             }
             Text(notice.summary, style = MaterialTheme.typography.bodyMedium)
-            MessageTime(event, "Received")
+            MessageTime(row.timestamp, "Received")
             if (expanded)
                 notice.details.forEach { (label, value) ->
                     Text(
@@ -786,11 +790,8 @@ fun Message(vm: RelayModel, event: ChatEvent) {
         }
         return
     }
-    val activity =
-        event.kind.startsWith("tool.") ||
-            event.kind in listOf("diff", "file.change", "reasoning.summary")
-    if (activity) {
-        var expanded by remember(event.id) { mutableStateOf(false) }
+    if (row.activity) {
+        var expanded by remember(row.id) { mutableStateOf(false) }
         Column {
             Row(
                 Modifier.fillMaxWidth()
@@ -805,7 +806,7 @@ fun Message(vm: RelayModel, event: ChatEvent) {
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    event.body.str("tool").ifBlank { event.kind.replace('.', ' ') },
+                    event.body.str("tool").ifBlank { row.kind.replace('.', ' ') },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -813,20 +814,17 @@ fun Message(vm: RelayModel, event: ChatEvent) {
             if (expanded)
                 SelectionContainerCompat {
                     Text(
-                        event.text.ifBlank { event.body.toString(2) }.take(24000),
+                        row.text.ifBlank { event.body.toString(2) }.take(24000),
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-            ToolMediaStrip(vm, listOf(event))
+            ToolMediaStrip(vm, listOf(row))
         }
         return
     }
-    val native = conversationFiles(event.kind, event.body)
+    val native = row.native
     val saveFile = LocalFileSaver.current
-    var text = displayText(event.text)
-    Regex("!\\[([^]]*)]\\(<?(/[^\\s<>]+?)>?(?:\\s+\"[^\"]*\")?\\)").findAll(event.text).forEach {
-        if (native.any { file -> file.str("path") == it.groupValues[2] }) text = text.replace(it.value, "")
-    }
+    val text = row.display
     Column(
         Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.Start,
@@ -843,15 +841,14 @@ fun Message(vm: RelayModel, event: ChatEvent) {
                     } else Modifier
                 )
         ) {
-            if (event.kind == "artifact.created" && event.body.str("openui").isNotBlank()) RichArtifact(vm, event.body.str("openui"), event.id)
-            val parts = if (user) listOf(RichPart("text", text)) else richParts(text)
-            parts.forEachIndexed { partIndex, part ->
-                if (part.kind == "openui") RichArtifact(vm, part.text, "${event.id}:$partIndex", event.kind == "assistant.delta")
+            if (row.kind == "artifact.created" && event.body.str("openui").isNotBlank()) RichArtifact(vm, event.body.str("openui"), row.id)
+            row.parts.forEachIndexed { partIndex, part ->
+                if (part.kind == "openui") RichArtifact(vm, part.text, "${row.id}:$partIndex", row.streaming)
                 else {
             if (part.text.isNotBlank()) MarkdownText(part.text, vm.api.base) { link ->
                 val index = native.indexOfFirst { it.str("path") == link || android.net.Uri.encode(it.str("path"), "/") == link }
                 if (index < 0) false else {
-                    saveFile("/api/sessions/${vm.selected}/media/${event.id}/$index", native[index].str("path").substringAfterLast('/'))
+                    saveFile("/api/sessions/${vm.selected}/media/${row.id}/$index", native[index].str("path").substringAfterLast('/'))
                     true
                 }
             }
@@ -860,12 +857,12 @@ fun Message(vm: RelayModel, event: ChatEvent) {
             native.forEachIndexed { index, item ->
                 MediaCard(
                     vm,
-                    "/api/sessions/${vm.selected}/media/${event.id}/$index",
+                    "/api/sessions/${vm.selected}/media/${row.id}/$index",
                     item.str("path").substringAfterLast('/'),
                     item.str("description"),
                     Regex("\\.(png|jpe?g|webp|gif|avif)$", RegexOption.IGNORE_CASE)
                         .containsMatchIn(item.str("path")),
-                    galleryKey = "native:${event.id}:$index",
+                    galleryKey = "native:${row.id}:$index",
                 )
             }
             val attached = event.body.optJSONArray("attachments") ?: JSONArray()
@@ -893,8 +890,8 @@ fun Message(vm: RelayModel, event: ChatEvent) {
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                MessageTime(event, if (user) "Delivered" else "Received")
-                if (user && vm.events.any { it.sequence > event.sequence && it.kind in listOf("assistant.message", "assistant.delta") }) Text("Agent responded", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                MessageTime(row.timestamp, if (user) "Delivered" else "Received")
+                if (user && row.agentResponded) Text("Agent responded", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             ActionIcon(Icons.Outlined.ContentCopy, "Copy message") {
                 (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
@@ -905,7 +902,7 @@ fun Message(vm: RelayModel, event: ChatEvent) {
 }
 
 @Composable
-fun ActivityGroup(vm: RelayModel, events: List<ChatEvent>) {
+fun ActivityGroup(vm: RelayModel, events: List<ChatRow>) {
     var expanded by rememberSaveable(events.first().id) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
         Row(
@@ -936,10 +933,12 @@ fun ActivityGroup(vm: RelayModel, events: List<ChatEvent>) {
 
 /** Images and videos an agent opened, as tappable tiles under its activity. */
 @Composable
-fun ToolMediaStrip(vm: RelayModel, events: List<ChatEvent>) {
-    val items = events.filter { it.kind == "tool.invocation" }
-        .mapNotNull { e -> conversationFiles(e.kind, e.body).firstOrNull()?.let { e to it.str("path") } }
-        .takeLast(12)
+fun ToolMediaStrip(vm: RelayModel, events: List<ChatRow>) {
+    val items = remember(events) {
+        events.filter { it.kind == "tool.invocation" }
+            .mapNotNull { e -> conversationFiles(e.kind, e.event.body).firstOrNull()?.let { e to it.str("path") } }
+            .takeLast(12)
+    }
     if (items.isEmpty()) return
     val gallery = LocalGallery.current
     Row(
@@ -972,8 +971,9 @@ fun ToolMediaStrip(vm: RelayModel, events: List<ChatEvent>) {
 }
 
 @Composable
-fun MessageTime(event: ChatEvent, direction: String) {
-    messageTimestamp(event.data.str("timestamp"))?.let { time ->
+fun MessageTime(timestamp: String, direction: String) {
+    val formatted = remember(timestamp) { messageTimestamp(timestamp) }
+    formatted?.let { time ->
         Text(
             "$direction · $time",
             modifier = Modifier.padding(vertical = 4.dp),

@@ -32,8 +32,13 @@ import org.json.JSONObject
 val LocalGallery = staticCompositionLocalOf<((key: String, fallback: GalleryImage) -> Unit)?> { null }
 
 @Composable
-fun GalleryHost(vm: RelayModel, events: List<ChatEvent> = vm.events, content: @Composable () -> Unit) {
+fun GalleryHost(vm: RelayModel, events: List<ChatEvent>, content: @Composable () -> Unit) {
     val images = remember(vm.selected, events) { galleryImages(vm.selected, events) }
+    GalleryImagesHost(vm, images, content)
+}
+
+@Composable
+fun GalleryImagesHost(vm: RelayModel, images: List<GalleryImage>, content: @Composable () -> Unit) {
     var open by remember { mutableStateOf<Pair<List<GalleryImage>, Int>?>(null) }
     CompositionLocalProvider(LocalGallery provides { key, fallback ->
         val i = images.indexOfFirst { it.key == key }

@@ -195,7 +195,7 @@ fun AgentConversation(vm: RelayModel, child: String, activity: Boolean, modifier
                 } else Column {
                     Text(if (event.kind == "user.message") "User" else "Agent", style = MaterialTheme.typography.labelMedium)
                     MarkdownText(displayText(event.text), vm.api.base)
-                    MessageTime(event, if (event.kind == "user.message") "Sent" else "Received")
+                    MessageTime(event.data.str("timestamp"), if (event.kind == "user.message") "Sent" else "Received")
                 }
             }
         }

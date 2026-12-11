@@ -12,8 +12,7 @@ import kotlinx.coroutines.delay
 import java.time.Instant
 
 @Composable
-fun ActiveToolActivity(vm: RelayModel) {
-    val active = remember(vm.events) { activeToolCalls(vm.events) }
+fun ActiveToolActivity(vm: RelayModel, active: List<ChatEvent>) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(vm.selected) {
         while (true) { now = System.currentTimeMillis(); delay(1000) }

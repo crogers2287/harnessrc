@@ -10,6 +10,9 @@ import java.io.File
 import java.net.URLEncoder
 import java.util.UUID
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import okhttp3.*
 import org.json.JSONArray
 import org.json.JSONObject
@@ -130,8 +133,72 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
     var plan by mutableStateOf<JSONObject?>(null)
     var terminalOutput by mutableStateOf("")
         private set
-    var events by mutableStateOf(listOf<ChatEvent>())
-        private set
+    /**
+     * The selected conversation, reduced off the main thread. Frames are parsed on the socket
+     * thread; merging, row building, gallery and active-tool tracking run on one serial
+     * background dispatcher and publish an immutable snapshot per batch.
+     */
+    private val chatState = MutableStateFlow(ChatSnapshot.EMPTY)
+    val chat: StateFlow<ChatSnapshot> = chatState
+    val events: List<ChatEvent>
+        get() = chatState.value.takeIf { it.sessionId == selected }?.events ?: emptyList()
+
+    private sealed interface ChatOp {
+        class Reset(val session: String) : ChatOp
+        class Merge(
+            val session: String,
+            val events: List<ChatEvent>,
+            val preferExisting: Boolean = false,
+            val reply: CompletableDeferred<ChatSnapshot>? = null,
+        ) : ChatOp
+    }
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val chatScope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
+    private val chatOps = Channel<ChatOp>(Channel.UNLIMITED)
+    private val reducer = ConversationReducer()
+
+    init {
+        chatScope.launch {
+            val replies = mutableListOf<CompletableDeferred<ChatSnapshot>>()
+            for (first in chatOps) {
+                var op: ChatOp? = first
+                var echo = false
+                // Drain whatever arrived meanwhile so a token burst publishes once.
+                while (op != null) {
+                    when (op) {
+                        is ChatOp.Reset -> reducer.reset(op.session)
+                        is ChatOp.Merge -> {
+                            if (op.session == reducer.sessionId) {
+                                reducer.merge(op.events, op.preferExisting)
+                                if (op.reply == null && op.events.any { it.kind == "user.message" }) echo = true
+                            }
+                            op.reply?.let(replies::add)
+                        }
+                    }
+                    op = chatOps.tryReceive().getOrNull()
+                }
+                val snapshot = reducer.snapshot()
+                chatState.value = snapshot
+                replies.forEach { it.complete(snapshot) }
+                replies.clear()
+                if (echo) viewModelScope.launch { reconcileOutgoingEcho(snapshot.sessionId) }
+            }
+        }
+    }
+
+    init {
+        resetConversation(selected)
+    }
+
+    private fun resetConversation(id: String) {
+        chatOps.trySend(ChatOp.Reset(id))
+    }
+
+    private suspend fun mergeConversation(id: String, rows: List<ChatEvent>, preferExisting: Boolean = false): ChatSnapshot {
+        val reply = CompletableDeferred<ChatSnapshot>()
+        chatOps.trySend(ChatOp.Merge(id, rows, preferExisting, reply))
+        return reply.await()
+    }
 
     var interactions by mutableStateOf(listOf<JSONObject>())
         private set
@@ -258,12 +325,14 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
 
                     override fun onMessage(ws: WebSocket, text: String) {
                         lastMessage = System.currentTimeMillis()
-                        viewModelScope.launch {
-                            if (socket !== ws) return@launch
-                            runCatching {
-                                val value = JSONObject(text)
-                                if (value.str("type") == "invalidate") {
-                                    sessions = value.rows("sessions").map(::Session)
+                        // Parse on the socket thread; the main thread only routes the result.
+                        val value = runCatching { JSONObject(text) }.getOrNull() ?: return
+                        when (value.str("type")) {
+                            "invalidate" -> {
+                                val updated = runCatching { value.rows("sessions").map(::Session) }.getOrNull() ?: return
+                                viewModelScope.launch {
+                                    if (socket !== ws) return@launch
+                                    sessions = updated
                                     successorSession(sessions, selected)?.let(::choose)
                                     refresh?.cancel()
                                     refresh =
@@ -272,12 +341,13 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
                                             detail(selected)
                                         }
                                 }
-                                if (value.str("type") == "event") {
-                                    val event = ChatEvent(value.obj("event"))
-                                    if (event.data.str("sessionId") == selected) {
-                                        events = mergeEvents(events, listOf(event))
-                                        reconcileOutgoingEcho(selected)
-                                    }
+                            }
+                            "event" -> {
+                                val event = ChatEvent(value.obj("event"))
+                                val session = event.data.str("sessionId")
+                                viewModelScope.launch {
+                                    if (socket !== ws || session != selected) return@launch
+                                    chatOps.trySend(ChatOp.Merge(session, listOf(event)))
                                 }
                             }
                         }
@@ -320,7 +390,10 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
                     sessions
                         .firstOrNull { it.data.str("presence") != "saved" && it.status != "ended" }
                         ?.id ?: sessions.firstOrNull()?.id ?: ""
-            if (selected != previousSelection) markOpened(selected)
+            if (selected != previousSelection) {
+                markOpened(selected)
+                resetConversation(selected)
+            }
             if (draft.isEmpty() && events.isEmpty()) restoreDraft()
             loadCurrent()
             error = ""
@@ -346,7 +419,7 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
         attachments = emptyList()
         outgoing = null
         plan = null
-        events = emptyList()
+        resetConversation(id)
         terminalOutput = ""
         interactions = emptyList()
         tasks = emptyList()
@@ -371,8 +444,16 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
             outgoing = saved.optJSONObject("outgoing")
             if (outgoing != null && outgoing!!.str("state") == "sending")
                 outgoing = JSONObject(outgoing.toString()).put("state", "uncertain")
-            val file = cachedConversation(selected)
-            if (file.exists()) events = JSONArray(file.readText()).objects().map(::ChatEvent)
+        }
+        // The last-seen transcript shows immediately; it never overrides fresher events.
+        val id = selected
+        val file = cachedConversation(id)
+        viewModelScope.launch {
+            val cached =
+                withContext(Dispatchers.IO) {
+                    runCatching { if (file.exists()) JSONArray(file.readText()).objects().map(::ChatEvent) else null }.getOrNull()
+                }
+            if (!cached.isNullOrEmpty() && selected == id) mergeConversation(id, cached, preferExisting = true)
         }
     }
 
@@ -421,12 +502,13 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
                     .rows("events")
                     .map(::ChatEvent)
             if (selected != id) return
-            events = mergeEvents(events, rows)
+            val merged = mergeConversation(id, rows)
+            if (selected != id) return
             reconcileOutgoingEcho(id)
-            if (older || events.size <= 100) hasOlder = rows.size == 100
+            if (older || merged.events.size <= 100) hasOlder = rows.size == 100
             withContext(Dispatchers.IO) {
                 cachedConversation(id)
-                    .writeText(JSONArray(events.takeLast(200).map { it.data }).toString())
+                    .writeText(JSONArray(merged.events.takeLast(200).map { it.data }).toString())
             }
             detail(id)
         } catch (e: Exception) {
@@ -904,7 +986,7 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
         goalError = ""
         goalLoading = false
         slashCommands = slashShortcuts
-        events = emptyList()
+        resetConversation("")
         sessions = emptyList()
         error = ""
         loading = true
@@ -972,6 +1054,7 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
     override fun onCleared() {
         stop()
         cancelVoice()
+        chatScope.cancel()
     }
 
     private fun friendly(e: Exception) =

@@ -144,7 +144,7 @@ private fun ArtifactsTab(vm: RelayModel) {
             contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(items, key = { it.id }) { Message(vm, it) }
+            items(items, key = { it.id }) { Message(vm, remember(it) { ChatRow.of(it) }) }
             val message = error
             if (message != null) {
                 item {
