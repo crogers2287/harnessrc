@@ -29,6 +29,23 @@ const stepId = (requestId: string, step: string) => {
   const h = createHash('sha256').update(`${requestId}:${step}`).digest('hex');
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
 };
+/**
+ * Text in a CLI agent's input box (Claude Code `❯`, Codex `›`), up to the box's bottom rule.
+ * Undefined when no input box is visible, so callers never send keys blindly.
+ */
+export function cliInputText(screen: string): string | undefined {
+  const lines = screen.split('\n');
+  let start = -1;
+  for (let i = lines.length - 1; i >= 0; i--)
+    if (/^\s*[❯›](\s|$)/.test(lines[i])) {
+      start = i;
+      break;
+    }
+  if (start < 0) return undefined;
+  const text = [lines[start].replace(/^\s*[❯›]\s?/, '')];
+  for (let i = start + 1; i < lines.length && !/^\s*─{3,}/.test(lines[i]); i++) text.push(lines[i]);
+  return text.join('\n').trim();
+}
 /** Native command routing is separate from ordinary messages and the follow-up queue. */
 export class SessionCommands {
   constructor(private runtime: Runtime) {
@@ -88,6 +105,34 @@ export class SessionCommands {
           throw new Error('The turn did not stop within 30 seconds, so /compact was not sent.');
         await wait(500);
       }
+    }
+    // Claude Code puts a prompt interrupted before any reply back into its input box; typing
+    // /compact after it would send both as one message. Clear only text the stop restored.
+    const client = this.runtime.clients.get(s.hostId);
+    if (s.ownership === 'herdr-cli' && client) {
+      const input = async () => {
+        const { read } = await client.request('pane.read', {
+          pane_id: s.paneId,
+          source: 'visible',
+          lines: 60,
+        });
+        return cliInputText(String(read?.text ?? ''));
+      };
+      let pending = await input();
+      if (pending && !stopped)
+        throw new Error(
+          'The terminal input box has unsent text. Clear it in the terminal, then press Compact again.',
+        );
+      for (let attempt = 0; pending && attempt < 40; attempt++) {
+        await client.request('agent.send_keys', {
+          target: s.paneId,
+          keys: ['ctrl+u', 'backspace'],
+        });
+        await wait(150);
+        pending = await input();
+      }
+      if (pending)
+        throw new Error('Could not clear the interrupted prompt, so /compact was not sent.');
     }
     const result = await this.run(id, deviceId, {
       requestId: stepId(value.requestId, 'compact'),
