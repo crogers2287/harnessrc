@@ -3,7 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '@harnessrc/client-sdk';
 import type { Event } from '@harnessrc/protocol';
 import { conversationItems } from './conversation-items.ts';
-import { agentStatus, useAgentCatalog } from './ConversationNavigation.tsx';
+import { useAgentCatalog } from './ConversationNavigation.tsx';
+import { TeamBoard } from './TeamBoard.tsx';
 
 const positions = new Map<string, number>();
 const histories = new Map<string, Event[]>();
@@ -26,32 +27,33 @@ export function Subagents({
 }) {
   const catalog = useAgentCatalog(sessionId);
   const child = catalog.data?.subagents.find((a) => a.id === childId);
-  if (!childId)
+  if (!childId) {
+    if (catalog.data?.supported && catalog.data.subagents.length)
+      return (
+        <TeamBoard
+          sessionId={sessionId}
+          catalog={catalog.data}
+          select={select}
+          renderEvent={renderEvent}
+        />
+      );
     return (
       <section className="subagent-view agent-catalog">
-        <h2>Sub-agent conversations</h2>
+        <h2>Agents</h2>
         <p className="muted">
-          Open an agent’s work without losing your place in the main conversation.
+          Sub-agents, agent-team teammates and workflow agents show up here while they work.
         </p>
-        {catalog.isPending && <p role="status">Finding sub-agents…</p>}
+        {catalog.isPending && <p role="status">Finding agents…</p>}
         {catalog.error && <p role="alert">{catalog.error.message}</p>}
         {catalog.data && !catalog.data.supported && (
           <p>This harness does not expose linked sub-agent conversations to Relay yet.</p>
         )}
         {catalog.data?.supported && !catalog.data.subagents.length && (
-          <p>No linked sub-agents recorded yet.</p>
+          <p>No agents recorded yet.</p>
         )}
-        {catalog.data?.subagents.map((a) => (
-          <button className="subagent-row" key={a.id} onClick={() => select(a.id)}>
-            <strong>{a.name}</strong>
-            <span>
-              {agentStatus(a.status)} · {a.model || 'Model not reported'}
-            </span>
-            <time>{new Date(a.updatedAt).toLocaleString()}</time>
-          </button>
-        ))}
       </section>
     );
+  }
   return (
     <AgentTranscript
       key={`${sessionId}:${childId}:${activity}`}

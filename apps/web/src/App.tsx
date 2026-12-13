@@ -1314,6 +1314,11 @@ function Conversation({
         navigate({ session: session.id, ...(agent ? { view: 'subagents', agent } : {}) })
       }
       tab={(activity) => navigate({ ...route, tab: activity ? 'activity' : undefined })}
+      board={
+        route.view === 'subagents' && !route.agent
+          ? undefined
+          : () => navigate({ session: session.id, view: 'subagents' })
+      }
     />
   );
   if (route.view === 'subagents')

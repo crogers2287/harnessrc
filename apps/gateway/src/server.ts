@@ -719,7 +719,9 @@ export async function createGateway(
     }
     return {
       supported: runtime.subagents.supported(session),
-      subagents: await runtime.subagents.list(session),
+      ...(runtime.subagents.supported(session)
+        ? await runtime.subagents.catalog(session)
+        : { subagents: [], messages: [] }),
     };
   });
   app.get('/api/sessions/:id/subagents/:child/events', async (req) => {

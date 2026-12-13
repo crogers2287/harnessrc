@@ -2541,7 +2541,7 @@ test('agent tasks show native checklist and open view-only subagent conversation
   await page.getByRole('button', { name: 'Agent tasks', exact: true }).click();
   await expect(page.getByText('Check generated images')).toBeVisible();
   await page.getByRole('button', { name: 'Sub-agent conversations', exact: true }).click();
-  await page.getByRole('button', { name: /Image reviewer/ }).click();
+  await page.locator('.tb-open').filter({ hasText: 'Image reviewer' }).click();
   await expect(page.getByText('The generated images look good.')).toBeVisible();
   await expect(page.getByText('View only · Test model')).toBeVisible();
   await expect(page.getByRole('textbox', { name: /Message/ })).toHaveCount(0);

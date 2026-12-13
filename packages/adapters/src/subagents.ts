@@ -1,9 +1,9 @@
-import { open, readdir, realpath, stat } from 'node:fs/promises';
+import { lstat, open, readFile, readdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { redact, type Event, type Session } from '@harnessrc/protocol';
 import { JsonlAdapter, resolveTranscript } from './transcripts.ts';
-import { SubagentMetadata } from './subagent-metadata.ts';
+import { SubagentMetadata, type TeamMessage } from './subagent-metadata.ts';
 
 export type Subagent = {
   id: string;
@@ -12,8 +12,57 @@ export type Subagent = {
   model?: string;
   updatedAt: string;
   status: string;
+  /** teammate = Claude Code agent team member; workflow = a Workflow (swarm) agent; subagent = a plain spawned agent. */
+  kind?: 'teammate' | 'workflow' | 'subagent';
+  /** Team name or workflow run that groups this agent with its siblings. */
+  group?: string;
+  groupLabel?: string;
+  phase?: string;
+  color?: string;
+  description?: string;
+  lastAction?: string;
 };
-type Entry = Subagent & { file: string };
+export type TeamFeedMessage = TeamMessage & { to: string };
+export type AgentCatalogResult = { subagents: Subagent[]; messages: TeamFeedMessage[] };
+type Entry = Subagent & {
+  file: string;
+  inbox: TeamMessage[];
+  sent: { to: string; summary: string; at: string }[];
+};
+type Meta = {
+  name?: string;
+  description?: string;
+  agentType?: string;
+  taskKind?: string;
+  teamName?: string;
+  color?: string;
+  workflowPhase?: string;
+  model?: string;
+};
+const str = (v: unknown, size = 200) =>
+  typeof v === 'string' && v.trim() ? v.trim().slice(0, size) : undefined;
+/** The `.meta.json` Claude Code writes beside each agent transcript. Small, regular files only. */
+async function readMeta(file: string): Promise<Meta> {
+  const metaFile = file.replace(/\.jsonl$/, '.meta.json');
+  const info = await lstat(metaFile).catch(() => undefined);
+  if (!info?.isFile() || info.size > 65536) return {};
+  try {
+    const raw = JSON.parse(await readFile(metaFile, 'utf8'));
+    return {
+      name: str(raw.name, 80),
+      description: str(raw.description),
+      agentType: str(raw.agentType, 80),
+      taskKind: str(raw.taskKind, 80),
+      teamName: str(raw.teamName, 120),
+      color: /^[a-z]{1,20}$/.test(raw.color ?? '') ? raw.color : undefined,
+      workflowPhase: str(raw.workflowPhase, 120),
+      model: str(raw.model, 160),
+    };
+  } catch {
+    return {};
+  }
+}
+const COLORS = new Set(['red', 'blue', 'green', 'yellow', 'purple', 'orange', 'pink', 'cyan']);
 export type ExecWorker = { nativeSessionId: string; name: string; status?: string };
 /** Native parent linkage only: never infer children from names, CWD or model text. */
 export class SubagentReader {
@@ -29,18 +78,21 @@ export class SubagentReader {
     return ['claude', 'codex'].includes(s.harness) && s.nativeSessionKind === 'id';
   }
   async list(s: Session): Promise<Subagent[]> {
-    return (await this.entries(s)).map(({ file: _file, ...entry }) => ({
+    return (await this.entries(s)).map(({ file: _file, inbox: _inbox, ...entry }) => ({
       ...entry,
       name: String(redact(entry.name)),
+      description: entry.description && String(redact(entry.description)),
+      lastAction: entry.lastAction && String(redact(entry.lastAction)),
     }));
   }
   private async entries(s: Session): Promise<Entry[]> {
     if (!this.supported(s)) return [];
     const key = `${s.hostId}:${s.harness}:${s.nativeSessionId}`;
     const cached = this.catalogs.get(key);
-    if (cached && Date.now() - cached.at < 5000) return cached.entries;
+    if (cached && Date.now() - cached.at < 1500) return cached.entries;
     const root = await realpath(this.roots[s.harness as 'claude' | 'codex']);
     const candidates: string[] = [];
+    const workflowOf = new Map<string, { id: string; label?: string }>();
     let parentSummary: Awaited<ReturnType<SubagentMetadata['read']>> | undefined;
     if (s.harness === 'claude') {
       const parent = await resolveTranscript(s, root);
@@ -58,6 +110,25 @@ export class SubagentReader {
       for (const child of children)
         if (child.isFile() && /^agent-[\w-]+\.jsonl$/.test(child.name))
           candidates.push(path.join(dir, child.name));
+      // Workflow (swarm) agents: subagents/workflows/<run>/agent-*.jsonl, named by the run's state file.
+      const runs = await readdir(path.join(dir, 'workflows'), { withFileTypes: true }).catch(
+        () => [],
+      );
+      for (const run of runs.slice(0, 200)) {
+        if (!run.isDirectory() || !/^wf_[\w-]{1,80}$/.test(run.name)) continue;
+        const label = await this.workflowName(
+          path.join(path.dirname(parent), s.nativeSessionId, 'workflows', `${run.name}.json`),
+        );
+        const agents = await readdir(path.join(dir, 'workflows', run.name), {
+          withFileTypes: true,
+        }).catch(() => []);
+        for (const agent of agents.slice(0, 2000))
+          if (agent.isFile() && /^agent-[\w-]+\.jsonl$/.test(agent.name)) {
+            const file = path.join(dir, 'workflows', run.name, agent.name);
+            candidates.push(file);
+            workflowOf.set(file, { id: run.name, label });
+          }
+      }
       if (candidates.length) parentSummary = await this.summaries.read(parent, s.harness);
     } else {
       const walk = async (dir: string, depth = 0) => {
@@ -132,22 +203,104 @@ export class SubagentReader {
       if (typeof nativeSessionId !== 'string' || !/^[a-zA-Z0-9_-]{1,160}$/.test(nativeSessionId))
         continue;
       const summary = await this.summaries.read(file, s.harness);
-      const ended = parentSummary?.ended.get(nativeSessionId);
+      const agentMeta = s.harness === 'claude' ? await readMeta(file) : {};
+      const workflow = workflowOf.get(candidate);
+      const ended =
+        parentSummary?.ended.get(nativeSessionId) ??
+        (agentMeta.name ? parentSummary?.ended.get(agentMeta.name) : undefined);
+      const kind: Subagent['kind'] = workflow
+        ? 'workflow'
+        : agentMeta.taskKind === 'in_process_teammate' || agentMeta.teamName
+          ? 'teammate'
+          : 'subagent';
       entries.push({
         id: createHash('sha256').update(`${key}:${nativeSessionId}`).digest('hex'),
         nativeSessionId,
         name: String(
-          spawn?.agent_path ?? spawn?.agent_nickname ?? worker?.name ?? `Agent ${nativeSessionId}`,
+          spawn?.agent_path ??
+            spawn?.agent_nickname ??
+            worker?.name ??
+            agentMeta.name ??
+            agentMeta.description ??
+            `Agent ${nativeSessionId}`,
         ).slice(0, 256),
-        model: summary.model,
+        model: summary.model ?? agentMeta.model,
         updatedAt: info.mtime.toISOString(),
-        status: worker?.status ?? (ended && ended.at >= summary.at ? ended.status : summary.status),
+        status:
+          worker?.status ??
+          (ended && ended.at + 15000 >= summary.at ? ended.status : summary.status),
+        kind,
+        group: workflow?.id ?? agentMeta.teamName,
+        groupLabel: workflow ? (workflow.label ?? workflow.id) : agentMeta.teamName,
+        phase: agentMeta.workflowPhase,
+        color: agentMeta.color && COLORS.has(agentMeta.color) ? agentMeta.color : undefined,
+        description: agentMeta.description,
+        lastAction: summary.lastAction,
         file,
+        inbox: summary.messages,
+        sent: summary.sent,
       });
     }
     entries.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    this.leadInbox.set(key, {
+      inbox: parentSummary?.messages ?? [],
+      sent: parentSummary?.sent ?? [],
+    });
     this.catalogs.set(key, { at: Date.now(), entries });
     return entries.map((e) => ({ ...e, name: String(redact(e.name)) }));
+  }
+  private leadInbox = new Map<
+    string,
+    { inbox: TeamMessage[]; sent: { to: string; summary: string; at: string }[] }
+  >();
+  private workflowNames = new Map<string, { modified: number; label?: string }>();
+  /** A workflow run's name from its state file; bounded and never follows symlinks. */
+  private async workflowName(file: string) {
+    const info = await lstat(file).catch(() => undefined);
+    if (!info?.isFile() || info.size > 8 * 1024 * 1024) return undefined;
+    const cached = this.workflowNames.get(file);
+    if (cached?.modified === info.mtimeMs) return cached.label;
+    let label: string | undefined;
+    try {
+      const raw = JSON.parse(await readFile(file, 'utf8'));
+      label = str(raw.workflowName, 120);
+    } catch {
+      label = undefined;
+    }
+    if (this.workflowNames.size >= 512) this.workflowNames.clear();
+    this.workflowNames.set(file, { modified: info.mtimeMs, label });
+    return label;
+  }
+  /** Catalog plus the agent-team message feed (who told whom what, by the sender's own summary). */
+  async catalog(s: Session): Promise<AgentCatalogResult> {
+    const entries = await this.entries(s);
+    const key = `${s.hostId}:${s.harness}:${s.nativeSessionId}`;
+    const lead = this.leadInbox.get(key) ?? { inbox: [], sent: [] };
+    // A message shows up both in the sender's SendMessage call and the recipient's transcript,
+    // and agents often resend. Keep one row per sender, recipient and summary.
+    const unique = new Map<string, TeamFeedMessage>();
+    for (const m of [
+      ...lead.inbox.map((m) => ({ ...m, to: 'team-lead' })),
+      ...lead.sent.map((m) => ({ ...m, from: 'team-lead' })),
+      ...entries.flatMap((e) => [
+        ...e.inbox.map((m) => ({ ...m, to: e.name })),
+        ...e.sent.map((m) => ({ ...m, from: e.name })),
+      ]),
+    ]) {
+      const id = `${m.from}\n${m.to}\n${m.summary}`;
+      const seen = unique.get(id);
+      if (!seen || m.at < seen.at) unique.set(id, m);
+    }
+    const messages = [...unique.values()]
+      .sort((a, b) => a.at.localeCompare(b.at))
+      .slice(-300)
+      .map((m) => ({
+        ...m,
+        from: String(redact(m.from)),
+        to: String(redact(m.to)),
+        summary: String(redact(m.summary)),
+      }));
+    return { subagents: await this.list(s), messages };
   }
   async conversation(s: Session, id: string, before: number, limit: number) {
     const entry = (await this.entries(s)).find((e) => e.id === id);

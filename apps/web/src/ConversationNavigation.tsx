@@ -1,15 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@harnessrc/client-sdk';
-import { Check, ChevronDown, GitBranch, MessageSquare, X } from 'lucide-react';
-import type { Subagent } from '../../../packages/adapters/src/subagents.ts';
+import { Check, ChevronDown, GitBranch, MessageSquare, Users, X } from 'lucide-react';
+import type { Subagent, TeamFeedMessage } from '../../../packages/adapters/src/subagents.ts';
 
-export type AgentCatalog = { supported: boolean; subagents: Subagent[] };
+export type AgentCatalog = {
+  supported: boolean;
+  subagents: Subagent[];
+  messages?: TeamFeedMessage[];
+};
 export function useAgentCatalog(sessionId: string) {
   return useQuery({
     queryKey: ['subagents', sessionId],
     queryFn: () => api<AgentCatalog>(`/api/sessions/${sessionId}/subagents`),
-    refetchInterval: 5000,
+    refetchInterval: (query) =>
+      query.state.data?.subagents.some((a) => a.status === 'working' || a.status === 'blocked')
+        ? 2000
+        : 5000,
   });
 }
 export function agentStatus(status: string) {
@@ -33,6 +40,7 @@ export function ConversationNavigation({
   activity,
   select,
   tab,
+  board,
 }: {
   sessionId: string;
   title: string;
@@ -40,9 +48,13 @@ export function ConversationNavigation({
   activity: boolean;
   select: (id?: string) => void;
   tab: (activity: boolean) => void;
+  board?: () => void;
 }) {
   const catalog = useAgentCatalog(sessionId);
   const child = catalog.data?.subagents.find((a) => a.id === agentId);
+  const working =
+    catalog.data?.subagents.filter((a) => a.status === 'working' || a.status === 'blocked')
+      .length ?? 0;
   const dialog = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const [search, setSearch] = useState('');
@@ -69,7 +81,10 @@ export function ConversationNavigation({
           <MessageSquare size={17} aria-hidden="true" />
         )}
         <span>{child?.name ?? (agentId ? 'Sub-agent conversation' : 'Main conversation')}</span>
-        <span className="agent-count">{catalog.data?.subagents.length || 0} agents</span>
+        <span className="agent-count">
+          {catalog.data?.subagents.length || 0} agents
+          {working ? ` · ${working} working` : ''}
+        </span>
         <ChevronDown size={16} aria-hidden="true" />
       </button>
       <nav className="conversation-tabs" aria-label="Conversation view">
@@ -79,6 +94,17 @@ export function ConversationNavigation({
         <button aria-current={activity ? 'page' : undefined} onClick={() => tab(true)}>
           Activity
         </button>
+        {board && Boolean(catalog.data?.subagents.length) && (
+          <button
+            className="team-board-link"
+            onClick={board}
+            aria-label={working ? `Agents, ${working} working` : 'Agents'}
+          >
+            <Users size={15} aria-hidden="true" />
+            Agents
+            {working > 0 && <span className="tb-badge">{working}</span>}
+          </button>
+        )}
       </nav>
       <dialog
         ref={dialog}
