@@ -113,6 +113,7 @@ test('agent teams: teammates, workflow agents, last actions, stops and the messa
     assert.equal(subagents.length, 2);
     const counter = subagents.find((a) => a.name === 'counter')!;
     assert.equal(counter.kind, 'teammate');
+    assert.equal('sent' in counter || 'inbox' in counter || 'file' in counter, false);
     assert.equal(counter.group, 'session-lead');
     assert.equal(counter.color, 'blue');
     assert.equal(counter.status, 'ended', 'TaskStop by team name ends the teammate');

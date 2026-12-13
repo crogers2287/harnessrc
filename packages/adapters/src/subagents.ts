@@ -78,7 +78,7 @@ export class SubagentReader {
     return ['claude', 'codex'].includes(s.harness) && s.nativeSessionKind === 'id';
   }
   async list(s: Session): Promise<Subagent[]> {
-    return (await this.entries(s)).map(({ file: _file, inbox: _inbox, ...entry }) => ({
+    return (await this.entries(s)).map(({ file: _file, inbox: _inbox, sent: _sent, ...entry }) => ({
       ...entry,
       name: String(redact(entry.name)),
       description: entry.description && String(redact(entry.description)),
@@ -284,7 +284,7 @@ export class SubagentReader {
       ...lead.sent.map((m) => ({ ...m, from: 'team-lead' })),
       ...entries.flatMap((e) => [
         ...e.inbox.map((m) => ({ ...m, to: e.name })),
-        ...e.sent.map((m) => ({ ...m, from: e.name })),
+        ...e.sent.map((m) => ({ ...m, from: e.name, to: m.to === 'main' ? 'team-lead' : m.to })),
       ]),
     ]) {
       const id = `${m.from}\n${m.to}\n${m.summary}`;
