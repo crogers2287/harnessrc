@@ -56,6 +56,7 @@ import {
   Archive,
   Bell,
   ChevronDown,
+  ChevronsLeft,
   Folder,
   History as HistoryIcon,
   Plus,
@@ -153,13 +154,22 @@ export function App() {
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [paletteOpen,setPaletteOpen] = useState(false);
-  const [sidebarHidden,setSidebarHidden] = useState(false);
+  const [sidebarHidden,setSidebarHidden] = useState(() => localStorage.getItem('relay-sidebar-hidden') === '1');
+  useEffect(() => {
+    localStorage.setItem('relay-sidebar-hidden', sidebarHidden ? '1' : '0');
+  }, [sidebarHidden]);
   const [inspectorTab, setInspectorTab] = useState<WorkbenchTab>('preview');
   const [inspectorMode, setInspectorMode] = useState<'dock' | 'overlay'>('dock');
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase()==='k' && !event.repeat) {
         event.preventDefault(); setPaletteOpen(open=>!open); return;
+      }
+      // Ctrl/Cmd+B hides or shows the project pane, as in VS Code.
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.code === 'KeyB' && !event.repeat) {
+        event.preventDefault();
+        setSidebarHidden(hidden => !hidden);
+        return;
       }
       if (event.ctrlKey && event.code === 'Backquote' && !event.repeat) {
         event.preventDefault();
@@ -432,10 +442,10 @@ export function App() {
   const selectRail = (target: RailTarget) => {
     if (target === 'projects') {
       if (mobile) openDrawer();
-      else {
+      else if (route.view) {
         setSidebarHidden(false);
-        if (route.view) backToChat();
-      }
+        backToChat();
+      } else setSidebarHidden((hidden) => !hidden);
     } else if (target === 'attention') navigate({ view: 'attention' });
     else if (target === 'cleanup') navigate({ ...(selected ? { session: selected.id } : {}), view: 'cleanup' });
     else if (target === 'settings') navigate({ view: 'settings' });
@@ -495,6 +505,17 @@ export function App() {
                 onClick={() => navigate({ view: 'new' })}
               >
                 <Plus size={16} aria-hidden="true" />
+              </button>
+            )}
+            {!mobile && (
+              <button
+                type="button"
+                className="wb-icon"
+                aria-label="Hide project pane"
+                title="Hide project pane (Ctrl+B)"
+                onClick={() => setSidebarHidden(true)}
+              >
+                <ChevronsLeft size={16} aria-hidden="true" />
               </button>
             )}
           </div>

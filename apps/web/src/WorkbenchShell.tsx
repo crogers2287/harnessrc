@@ -89,7 +89,7 @@ export function WorkbenchShell({
             type="button"
             className="wb-icon"
             aria-label="Toggle project tree"
-            title="Toggle project tree"
+            title="Toggle project tree (Ctrl+B)"
             aria-pressed={!sidebarHidden}
             onClick={toggleSidebar}
           >
