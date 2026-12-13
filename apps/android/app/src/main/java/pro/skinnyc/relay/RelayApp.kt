@@ -454,7 +454,7 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
                                 )
                                 TextButton(onClick = vm::reload) { Text("Retry") }
                             }
-                        if (vm.session != null) AgentConversationNavigation(vm, conversationAgent, conversationActivity, { conversationAgent = it; conversationActivity = false }, { conversationActivity = it }, showBar = !keyboard)
+                        if (vm.session != null) AgentConversationNavigation(vm, conversationAgent, conversationActivity, { conversationAgent = it; conversationActivity = false }, { conversationActivity = it }, showBar = !keyboard, board = { screen = "subagents" })
                         if (vm.session == null)
                             Box(
                                 Modifier.weight(1f).fillMaxWidth(),

@@ -31,7 +31,7 @@ import org.json.JSONObject
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AgentConversationNavigation(vm: RelayModel, selected: String, activity: Boolean, select: (String) -> Unit, tab: (Boolean) -> Unit, showBar: Boolean = true) {
+fun AgentConversationNavigation(vm: RelayModel, selected: String, activity: Boolean, select: (String) -> Unit, tab: (Boolean) -> Unit, showBar: Boolean = true, board: (() -> Unit)? = null) {
     val parent = vm.selected
     var agents by remember(parent) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var supported by remember(parent) { mutableStateOf(true) }
@@ -74,9 +74,18 @@ fun AgentConversationNavigation(vm: RelayModel, selected: String, activity: Bool
                     style = MaterialTheme.typography.bodySmall,
                     color = wb.text,
                 )
-                Text("${agents.size} agents", style = MaterialTheme.typography.bodySmall)
+                val working = agents.count { it.str("status") in setOf("working", "blocked") }
+                Text("${agents.size} agents" + if (working > 0) " · $working working" else "", style = MaterialTheme.typography.bodySmall)
                 Icon(Icons.Outlined.ExpandMore, "Choose conversation", Modifier.size(16.dp))
             }
+            if (board != null && agents.isNotEmpty()) Text(
+                "Agents",
+                Modifier.padding(start = 4.dp).clip(WorkbenchShape)
+                    .selectable(selected = false, role = Role.Button, onClick = board)
+                    .heightIn(min = 32.dp).padding(horizontal = 10.dp, vertical = 7.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = wb.blue,
+            )
             listOf(false to "Chat", true to "Activity").forEach { (value, label) ->
                 val on = activity == value
                 Text(
@@ -110,6 +119,9 @@ fun AgentConversationNavigation(vm: RelayModel, selected: String, activity: Bool
                     }
                     HorizontalDivider()
                     Text("Sub-agents", Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.titleSmall)
+                    if (board != null && agents.isNotEmpty()) OutlinedButton(onClick = { picker = false; board() }, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                        Text("Open the agent board: live status, watch and messages")
+                    }
                     if (loading) Text("Finding linked agents…")
                     if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
                     if (!loading && agents.isEmpty()) Text(if (supported) "No linked sub-agents recorded yet." else "This harness does not expose linked agents yet.")
@@ -136,7 +148,7 @@ private fun agentRecordedStatus(value: String) = when (value) {
 }
 
 @Composable
-fun AgentConversation(vm: RelayModel, child: String, activity: Boolean, modifier: Modifier = Modifier) {
+fun AgentConversation(vm: RelayModel, child: String, activity: Boolean, modifier: Modifier = Modifier, compact: Boolean = false) {
     val parent = vm.selected
     var events by remember(parent, child) { mutableStateOf<List<ChatEvent>>(emptyList()) }
     var loading by remember(parent, child) { mutableStateOf(true) }
@@ -156,7 +168,7 @@ fun AgentConversation(vm: RelayModel, child: String, activity: Boolean, modifier
                     events = mergeEvents(events, result.rows("events").map(::ChatEvent)); error = ""
                 } catch (e: Exception) { if (e is CancellationException) throw e; error = e.message ?: "Could not load conversation" }
                 loading = false
-                delay(3000)
+                delay(if (compact) 2000 else 3000)
             }
         }
     }
@@ -168,8 +180,8 @@ fun AgentConversation(vm: RelayModel, child: String, activity: Boolean, modifier
     }
     LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress && positioned) following = false }
     Column(modifier) {
-        Text("View only · The parent agent controls this work.", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        if (!compact) Text("View only · The parent agent controls this work.", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(if (compact) 10.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 16.dp)) {
             if (loading) item { CircularProgressIndicator() }
             if (error.isNotBlank()) item { Text(error, color = MaterialTheme.colorScheme.error) }
             if (more && (events.firstOrNull()?.sequence ?: 0) > 1) item {
@@ -200,7 +212,7 @@ fun AgentConversation(vm: RelayModel, child: String, activity: Boolean, modifier
             }
         }
         if (!following) TextButton(onClick = { following = true; scope.launch { list.scrollToItem(list.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1) } }, modifier = Modifier.fillMaxWidth()) { Text("Latest messages") }
-        HorizontalDivider()
-        Text("Return to Main conversation to send a message.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (!compact) HorizontalDivider()
+        if (!compact) Text("Return to Main conversation to send a message.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

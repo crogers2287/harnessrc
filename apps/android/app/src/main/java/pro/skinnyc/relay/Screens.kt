@@ -1206,11 +1206,8 @@ fun SubagentsScreen(vm: RelayModel, back: () -> Unit) {
             ActionIcon(Icons.Outlined.ArrowBack, "Back") { if (child.isNotBlank()) child = "" else back() }
             Text(vm.session?.title ?: "Conversations", style = MaterialTheme.typography.titleMedium)
         }
-        AgentConversationNavigation(vm, child, activity, { child = it; activity = false }, { activity = it })
+        AgentConversationNavigation(vm, child, activity, { child = it; activity = false }, { activity = it }, board = if (child.isNotBlank()) ({ child = "" }) else null)
         if (child.isNotBlank()) AgentConversation(vm, child, activity, Modifier.weight(1f))
-        else {
-            Text("Choose a sub-agent above to read its work.", Modifier.padding(20.dp))
-            TextButton(onClick = back) { Text("Return to Main conversation") }
-        }
+        else TeamBoard(vm, open = { child = it; activity = false }, modifier = Modifier.weight(1f))
     }
 }
