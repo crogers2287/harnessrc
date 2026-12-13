@@ -147,6 +147,10 @@ test('agent team parsing helpers bound and sanitise their input', () => {
   assert.equal(describeToolCall('Bash', { command: 'x'.repeat(500) })!.length, 160);
   assert.equal(describeToolCall('bad name!', {}), undefined);
   assert.equal(describeToolCall('Read', {}), 'Read');
+  assert.equal(
+    describeToolCall('SendMessage', { to: 'checker', message: { type: 'shutdown_request' } }),
+    'Message → checker: shutdown request',
+  );
   const parsed = teammateMessages(
     '<teammate-message teammate_id="a b" summary="x">y</teammate-message>' +
       '<teammate-message teammate_id="poet">\nfirst line\nsecond\n</teammate-message>' +

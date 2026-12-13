@@ -39,14 +39,19 @@ const ACTION_KEYS = [
   'description',
   'prompt',
 ];
+/** Readable summary of a SendMessage input; protocol messages are objects with a `type`. */
+export function messageSummary(input: Record<string, any>) {
+  if (typeof input.summary === 'string' && input.summary.trim()) return input.summary;
+  const message = input.message ?? input.content;
+  if (typeof message === 'string' && message.trim()) return message.split('\n')[0];
+  const kind = message && typeof message === 'object' ? message.type : input.type;
+  return typeof kind === 'string' ? kind.replace(/_/g, ' ') : 'message';
+}
 export function describeToolCall(name: unknown, input: unknown) {
   if (typeof name !== 'string' || !/^[\w:.-]{1,80}$/.test(name)) return undefined;
   const fields = input && typeof input === 'object' ? (input as Record<string, unknown>) : {};
   if (name === 'SendMessage' && typeof (fields.to ?? fields.recipient) === 'string')
-    return clip(
-      `Message → ${fields.to ?? fields.recipient}: ${fields.summary ?? fields.message ?? ''}`,
-      160,
-    );
+    return clip(`Message → ${fields.to ?? fields.recipient}: ${messageSummary(fields)}`, 160);
   const target = ACTION_KEYS.map((k) => fields[k]).find((v) => typeof v === 'string' && v.trim());
   return clip(target ? `${name}: ${target}` : name, 160);
 }
@@ -199,12 +204,7 @@ export class SubagentMetadata {
             /^[\w.@*-]{1,80}$/.test(to) &&
             Number.isFinite(at)
           ) {
-            const text =
-              typeof input.summary === 'string' && input.summary.trim()
-                ? input.summary
-                : typeof input.message === 'string'
-                  ? input.message.split('\n')[0]
-                  : (input.type ?? 'message');
+            const text = messageSummary(input);
             summary.sent.push({
               to,
               summary: clip(String(text), 200),
