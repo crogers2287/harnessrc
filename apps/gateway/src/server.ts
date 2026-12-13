@@ -969,6 +969,18 @@ export async function createGateway(
     check(req, id, true);
     return runCommand(id, req.device.id, req.body);
   });
+  app.post('/api/sessions/:id/compact-now', async (req) => {
+    const { id } = req.params as { id: string };
+    check(req, id, true);
+    if (permissionChanges.has(id))
+      throw new Error('Session controls are changing. Refresh before another command.');
+    permissionChanges.add(id);
+    try {
+      return await commands.compactNow(id, req.device.id, req.body);
+    } finally {
+      permissionChanges.delete(id);
+    }
+  });
   app.post('/api/sessions/:id/messages', async (req) => {
     const { id } = req.params as { id: string };
     check(req, id, true);

@@ -23,6 +23,12 @@ const screens: Record<string, string> = {
   tasks: 'tasks',
   agents: 'subagents',
 };
+export const compactNowInput = z.object({ requestId: z.uuid(), generation: z.string() });
+/** A stable child request ID per step, so a retried Compact-now never repeats a step. */
+const stepId = (requestId: string, step: string) => {
+  const h = createHash('sha256').update(`${requestId}:${step}`).digest('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+};
 /** Native command routing is separate from ordinary messages and the follow-up queue. */
 export class SessionCommands {
   constructor(private runtime: Runtime) {
@@ -39,6 +45,61 @@ export class SessionCommands {
       names.push('plan', 'compact');
     if (s.capabilities.interruptTurn || s.capabilities.sendEscape) names.push('stop', 'esc');
     return names.map((name) => ({ name }));
+  }
+  /**
+   * Compact now: stop the running turn (native interrupt, else Escape), wait until the native
+   * session reports idle, then run /compact. Each step keeps its own idempotent receipt.
+   */
+  async compactNow(
+    id: string,
+    deviceId: string,
+    input: unknown,
+    wait = (ms: number) => new Promise((r) => setTimeout(r, ms)),
+    timeoutMs = 30000,
+  ) {
+    const value = compactNowInput.parse(input);
+    if (!this.catalog(id).some((c) => c.name === 'compact'))
+      throw new Error('This session does not support /compact.');
+    const s = this.runtime.store.session(id);
+    if (s.generation !== value.generation)
+      throw new Error('Session owner changed. Refresh before sending a command.');
+    const adapter = this.runtime.adapters.get(id);
+    const state = await adapter?.turnState?.(s);
+    let stopped = false;
+    if (state === 'working' || state === 'blocked') {
+      const stop =
+        s.capabilities.interruptTurn && adapter?.interrupt
+          ? '/stop'
+          : s.capabilities.sendEscape
+            ? '/esc'
+            : undefined;
+      if (!stop) throw new Error('This session cannot stop its current turn.');
+      await this.run(id, deviceId, {
+        requestId: stepId(value.requestId, 'stop'),
+        generation: value.generation,
+        line: stop,
+      });
+      stopped = true;
+      const deadline = Date.now() + timeoutMs;
+      for (;;) {
+        const now = await adapter?.turnState?.(this.runtime.store.session(id));
+        if (now === 'idle' || now === 'done') break;
+        if (Date.now() > deadline)
+          throw new Error('The turn did not stop within 30 seconds, so /compact was not sent.');
+        await wait(500);
+      }
+    }
+    const result = await this.run(id, deviceId, {
+      requestId: stepId(value.requestId, 'compact'),
+      generation: value.generation,
+      line: '/compact',
+    });
+    return {
+      ...result,
+      message: stopped
+        ? 'Turn stopped. Compacting the context now.'
+        : 'Compacting the context now.',
+    };
   }
   async run(id: string, deviceId: string, input: unknown) {
     const value = commandInput.parse(input);

@@ -112,3 +112,9 @@ Request: "can we make our app work better with agent teams, agents, and swarms? 
 Request: "i cant collapse the projects pane on the left. i need to be able to maximize my view space in smaller windows" (then: found the top-left toggle). The toggle worked at 1440/1100/900/800 px but was easy to miss and was forgotten on reload.
 - Collapsed state persists (`relay-sidebar-hidden`); Ctrl/Cmd+B toggles; the Projects rail icon now toggles like VS Code; a « "Hide project pane" button sits in the pane header; titlebar tooltip names the shortcut.
 - Verified: typecheck, lint; new e2e `sidebar-collapse.spec.ts` (pane button, reload, rail, Ctrl+B, titlebar) plus panels/workbench-shell/agent-teams specs: 10/10.
+
+### REQ-012 — Compact button: stop the turn and run /compact at once (2026-12-13)
+Request: "add a button that lets us run /compact instantly, basically it will end the turn and send /compact imed"
+- Gateway `POST /api/sessions/:id/compact-now {requestId, generation}` (`SessionCommands.compactNow`): only where the session's command catalog offers `compact`; if the turn is working/blocked it stops it (native interrupt, else Escape via the existing /stop or /esc path), polls the native turn state until idle (30 s limit, never sends /compact if the turn will not stop), then runs `/compact` through the normal command path. Each step has its own derived idempotent receipt, so a retry never stops or compacts twice. Shares the per-session command lock.
+- Web: "Compact" button beside the token meter (title says whether it will stop a turn first); shows "Compacting…" and the result notice.
+- Verified: 2 new unit tests (stop → idle → /compact order, retry replay, idle path, stale generation, give-up without sending); unit 258/258; new e2e `compact-now.spec.ts` (1280 and 390 px) plus composer/shortcut/shell/sidebar specs 6/6.

@@ -1173,6 +1173,29 @@ function Conversation({
       void query.invalidateQueries({ queryKey: ['goal', session.id] });
     },
   });
+  // Compact now: stop the running turn if needed, then run /compact (one gateway request).
+  const compactNow = useMutation({
+    mutationFn: async () => {
+      const key = `relay-compact:${session.id}`;
+      const prior = JSON.parse(sessionStorage.getItem(key) || 'null');
+      const value =
+        prior?.generation === session.generation
+          ? prior
+          : { generation: session.generation, requestId: crypto.randomUUID() };
+      sessionStorage.setItem(key, JSON.stringify(value));
+      const result = await api<{ message: string }>(`/api/sessions/${session.id}/compact-now`, {
+        method: 'POST',
+        body: JSON.stringify(value),
+      });
+      sessionStorage.removeItem(key);
+      return result;
+    },
+    onSuccess: (result) => {
+      setNotice(result.message);
+      void query.invalidateQueries({ queryKey: ['detail', session.id] });
+    },
+    onError: (error) => setNotice(error instanceof Error ? error.message : 'Compaction failed.'),
+  });
   const shortcuts = detail.data?.commands?.map((c) => c.name) ?? [
     'help',
     'model',
@@ -1732,6 +1755,21 @@ function Conversation({
           <>
             <div className="wb-contextrow">
               {composerStatus.usage}
+              {session.connected && detail.data?.commands?.some((c) => c.name === 'compact') && (
+                <button
+                  type="button"
+                  className="wb-context-button wb-compact-now"
+                  disabled={compactNow.isPending || command.isPending}
+                  title={
+                    ['working', 'blocked'].includes(session.status)
+                      ? 'Stop the current turn and run /compact now'
+                      : 'Run /compact now'
+                  }
+                  onClick={() => compactNow.mutate()}
+                >
+                  {compactNow.isPending ? 'Compacting…' : 'Compact'}
+                </button>
+              )}
               <span className="wb-spacer" />
               {composerStatus.permissions}
               {composerStatus.mode}
