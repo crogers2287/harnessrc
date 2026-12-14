@@ -737,16 +737,22 @@ fun Chat(vm: RelayModel, modifier: Modifier, activityOnly: Boolean = false) {
                         Text(
                             when (pending.str("state")) {
                                 "sending" -> "Sending…"
-                                "uncertain" -> "Delivery not confirmed"
+                                "uncertain" ->
+                                    if (pending.optBoolean("lost")) "Steer may not have reached the agent"
+                                    else "Delivery not confirmed"
                                 else -> "Delivered · waiting for agent response"
                             },
                             Modifier.weight(1f).padding(start = 8.dp),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        if (pending.str("state") == "uncertain")
+                        if (pending.str("state") == "uncertain" && !pending.optBoolean("lost"))
                             TextButton(enabled = !vm.sending, onClick = vm::retrySend) {
                                 Text("Retry safely")
+                            }
+                        if (pending.str("state") == "accepted")
+                            TextButton(onClick = { vm.dismissAccepted(pending.str("idempotencyKey")) }) {
+                                Text("Dismiss")
                             }
                         }
                         if (pending.str("state") == "uncertain") {

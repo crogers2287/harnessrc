@@ -601,6 +601,17 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
                 if (
                     selected == id &&
                         outgoing?.str("idempotencyKey") == key &&
+                        receipt.optBoolean("lost") &&
+                        !receipt.optBoolean("nativeSeen") &&
+                        !hasNativeEcho(pending, events)
+                ) {
+                    // The hook took this steer but never confirmed it reached the agent.
+                    if (pending.str("state") != "uncertain")
+                        outgoing = JSONObject(pending.toString()).put("state", "uncertain").put("lost", true)
+                    saveDraft()
+                } else if (
+                    selected == id &&
+                        outgoing?.str("idempotencyKey") == key &&
                         // A confirmed gateway receipt means the harness accepted
                         // the prompt, not that it has appeared in native history.
                         (receipt.optBoolean("confirmed") || receipt.optBoolean("nativeSeen") || hasNativeEcho(pending, events))
@@ -914,6 +925,14 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
             pending.str("mode"),
             pending.str("originalDraft").ifBlank { pending.str("prompt") },
         )
+    }
+
+    /** Hide a delivered bubble that is still waiting for its echo; nothing is resent. */
+    fun dismissAccepted(requestId: String) {
+        val pending = outgoing ?: return
+        if (pending.str("state") != "accepted" || pending.str("idempotencyKey") != requestId) return
+        outgoing = null
+        saveDraft()
     }
 
     fun dismissUncertain(requestId: String) {
