@@ -1155,6 +1155,7 @@ fun Composer(vm: RelayModel) {
     val canAttach = vm.session?.can("attachFiles") == true
     val canEscape = vm.session?.let { it.data.optBoolean("connected") && (it.can("sendEscape") || it.can("interruptTurn")) && (it.can("sendMessage") || it.can("steerActiveTurn")) } == true
     val showStop = canEscape && vm.session?.busy == true && vm.draft.isBlank() && vm.attachments.isEmpty()
+    TerminalPromptCard(vm, canEscape)
     var cameraUri by remember { mutableStateOf<Uri?>(null) }
     val camera =
         rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
