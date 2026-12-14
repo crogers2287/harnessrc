@@ -2639,3 +2639,78 @@ body {
 .tb-watch[aria-pressed='false'] {
   opacity: 0.6;
 }
+
+/* ---------- Prompt asked only in the terminal ---------- */
+.wb .terminal-prompt {
+  margin-bottom: 8px;
+  border: 1px solid var(--wb-amber);
+  border-radius: var(--wb-radius);
+  background: var(--wb-notice);
+  color: var(--wb-notice-text);
+  overflow: hidden;
+}
+.wb .terminal-prompt-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+}
+.wb .terminal-prompt-head strong {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.wb .terminal-prompt-screen {
+  margin: 0;
+  max-height: min(240px, 32dvh);
+  overflow: auto;
+  padding: 8px 10px;
+  background: var(--wb-term);
+  color: var(--wb-text);
+  border-block: 1px solid var(--wb-line);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: pre;
+  overscroll-behavior: contain;
+}
+.wb .terminal-prompt-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+}
+.wb .terminal-prompt-actions p {
+  flex: 1;
+  margin: 0;
+  font-size: 12px;
+  min-width: 0;
+}
+.wb .terminal-prompt-actions button {
+  border-color: var(--wb-amber);
+  color: var(--wb-notice-text);
+  font-size: 12px;
+}
+@media (max-width: 430px) {
+  .wb .terminal-prompt-actions {
+    flex-wrap: wrap;
+  }
+  .wb .terminal-prompt-actions button {
+    width: 100%;
+    min-height: 40px;
+  }
+  .wb .terminal-prompt-screen {
+    font-size: 11px;
+  }
+}
+.wb .terminal-prompt-result {
+  margin: 0;
+  padding: 0 10px 7px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.wb .terminal-prompt-result:empty {
+  display: none;
+}
+.wb .terminal-prompt-result.terminal-prompt-error {
+  color: var(--wb-red);
+}

@@ -8,6 +8,7 @@ import { conversationItems } from './conversation-items.ts';
 import { ProviderSwap } from './ProviderSwap.tsx';
 import { ReadingPreferences, usePreferences, feedback } from './preferences.tsx';
 import { Subagents } from './Subagents.tsx';
+import { TerminalPrompt } from './TerminalPrompt.tsx';
 import { ConversationNavigation } from './ConversationNavigation.tsx';
 import { RichActionContext } from './rich-context.ts';
 import { Fragment, lazy, Suspense } from 'react';
@@ -1732,6 +1733,16 @@ function Conversation({
             <ChevronRight size={20} />
           </button>
         )}
+        {session.status === 'blocked' &&
+          session.ownership === 'herdr-cli' &&
+          pending.length === 0 && (
+            <TerminalPrompt
+              sessionId={session.id}
+              canEscape={canEscape}
+              busy={command.isPending || send.isPending}
+              escape={() => command.mutateAsync({ line: '/esc', preserveDraft: true })}
+            />
+          )}
         {questionsOpen && (
           <Dialog title="Needs your answer" close={() => setQuestionsOpen(false)}>
             {pending.length ? (

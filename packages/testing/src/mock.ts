@@ -18,6 +18,12 @@ export class MockHarness {
   private timers = new Set<NodeJS.Timeout>();
   servers: net.Server[] = [];
   generation = 1;
+  workspaceLabel = 'Atlas API';
+  cwd = '/projects/atlas-api';
+  /** Visible terminal text returned by `pane.read`. */
+  screen = '';
+  /** Keys delivered with `agent.send_keys`, newest last. */
+  keys: string[][] = [];
   event(kind: SourceEvent['kind'], data: Record<string, unknown>, turnId?: string) {
     this.events.push({
       sourceId: `mock:${++this.seq}`,
@@ -38,7 +44,7 @@ export class MockHarness {
       focused: true,
       revision: this.seq,
       interactive_ready: this.status === 'idle',
-      cwd: '/projects/atlas-api',
+      cwd: this.cwd,
       agent_session: { agent: this.harness, kind: 'id', value: this.sessionId, source: 'mock' },
     };
   }
@@ -126,7 +132,7 @@ export class MockHarness {
           workspaces: [
             {
               workspace_id: 'w1',
-              label: 'Atlas API',
+              label: this.workspaceLabel,
               number: 1,
               focused: true,
               pane_count: 1,
@@ -148,6 +154,12 @@ export class MockHarness {
           foreground_processes: [],
         },
       };
+    if (r.method === 'pane.read' && r.params?.pane_id === this.paneId)
+      return { type: 'pane_read', read: { pane_id: this.paneId, text: this.screen } };
+    if (r.method === 'agent.send_keys' && r.params?.target === this.paneId) {
+      this.keys.push(r.params.keys);
+      return { type: 'ok' };
+    }
     throw new Error('Unsupported mock Herdr method');
   }
   async bridge(r: any) {

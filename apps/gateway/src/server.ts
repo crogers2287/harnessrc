@@ -5,6 +5,7 @@ import { RelayClient } from '../../mcp/src/client.ts';
 import { registerWorkbenchFiles } from './workbench-files.ts';
 import { registerWorkbenchTerminals } from './workbench-terminal.ts';
 import { dshTerminalOutput } from './dsh-terminal.ts';
+import { terminalPrompt } from './terminal-prompt.ts';
 import { taskInputSchema } from '@harnessrc/protocol';
 import { SessionCommands } from './commands.ts';
 import { notificationFeed } from './notifications.ts';
@@ -683,6 +684,13 @@ export async function createGateway(
       plan: store.latestPlan(id),
       commands: commands.catalog(id),
     };
+  });
+  app.get('/api/sessions/:id/terminal-prompt', async (req, reply) => {
+    const { id } = z.object({ id: z.string() }).parse(req.params);
+    check(req, id);
+    const prompt = await terminalPrompt(runtime, id);
+    if (!prompt) return reply.code(404).send({ error: 'No terminal prompt to show' });
+    return prompt;
   });
   app.get('/api/sessions/:id/goal', async (req) => {
     const { id } = req.params as { id: string };
