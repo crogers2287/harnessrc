@@ -590,7 +590,8 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
             interactions = data.rows("interactions")
             tasks = data.rows("tasks")
             plan = data.optJSONObject("plan")
-            slashCommands = data.rows("commands").map { it.str("name") }.ifEmpty { slashShortcuts }
+            nativeCommands = data.rows("commands").map { it.str("name") }
+            slashCommands = nativeCommands.ifEmpty { slashShortcuts }
             data.optJSONObject("session")?.let { updated ->
                 sessions = sessions.map { if (it.id == id) Session(updated) else it }
             }
@@ -704,6 +705,35 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
 
     var commandNotice by mutableStateOf("")
     var commandAction by mutableStateOf("")
+    /** Commands the gateway reports for the selected session (empty until loaded). */
+    var nativeCommands by mutableStateOf<List<String>>(emptyList())
+    var compacting by mutableStateOf(false)
+    /** Compact now: the gateway stops a running turn, waits for idle, then runs /compact. */
+    fun compactNow() {
+        val s = session ?: return
+        if (compacting || "compact" !in nativeCommands) return
+        val id = s.id
+        val key = "compact:${api.base}:$id"
+        val previous = runCatching { JSONObject(prefs.getString(key, "")!!) }.getOrNull()
+        val payload = previous?.takeIf { it.str("generation") == s.data.str("generation") }
+            ?: json("generation" to s.data.str("generation"), "requestId" to UUID.randomUUID().toString())
+        if (!prefs.edit().putString(key, payload.toString()).commit()) { error = "Could not save the request. Nothing was sent."; return }
+        compacting = true
+        commandNotice = if (s.data.str("status") in setOf("working", "blocked")) "Stopping the turn, then compacting…" else "Compacting…"
+        viewModelScope.launch {
+            try {
+                val result = api.api("/api/sessions/$id/compact-now", "POST", payload)
+                prefs.edit().remove(key).commit()
+                if (selected == id) { notice = result.str("message"); commandNotice = result.str("message") }
+                loadCurrent()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                error = friendly(e); commandNotice = ""
+            } finally {
+                compacting = false
+            }
+        }
+    }
     fun command(line: String, preserveDraft: Boolean = false) {
         val s = session ?: return
         if (sending || working) return

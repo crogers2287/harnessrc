@@ -60,6 +60,16 @@ fun ComposerStatus(vm: RelayModel) {
     } else "Tokens: not reported"
     LazyRow(Modifier.fillMaxWidth().semantics { contentDescription = "Native session settings" }, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         item { TextButton(colors = ButtonDefaults.textButtonColors(contentColor = wb.muted), onClick = { panel = "usage" }, modifier = Modifier.heightIn(min = 40.dp)) { Text(usageText, style = MaterialTheme.typography.bodySmall) } }
+        if (session.data.optBoolean("connected") && "compact" in vm.nativeCommands) item {
+            TextButton(
+                colors = ButtonDefaults.textButtonColors(contentColor = wb.blue),
+                enabled = !vm.compacting,
+                onClick = { vm.compactNow() },
+                modifier = Modifier.heightIn(min = 40.dp).semantics {
+                    contentDescription = if (session.data.str("status") in setOf("working", "blocked")) "Compact: stop the turn and run /compact now" else "Compact: run /compact now"
+                },
+            ) { Text(if (vm.compacting) "Compacting…" else "Compact", style = MaterialTheme.typography.bodySmall) }
+        }
         item { TextButton(colors = ButtonDefaults.textButtonColors(contentColor = wb.muted), onClick = { panel = "model" }, modifier = Modifier.heightIn(min = 40.dp).widthIn(max = 240.dp)) { Text("Model: ${current?.str("model")?.ifBlank { session.model } ?: session.model}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall) } }
         item { TextButton(colors = ButtonDefaults.textButtonColors(contentColor = wb.muted), onClick = { panel = "thinking" }, modifier = Modifier.heightIn(min = 40.dp)) { Text("Think: ${current?.str("reasoningEffort")?.ifBlank { "Default" } ?: "Not exposed"}", style = MaterialTheme.typography.bodySmall) } }
         item { TextButton(colors = ButtonDefaults.textButtonColors(contentColor = wb.muted), onClick = { panel = "permissions" }, modifier = Modifier.heightIn(min = 40.dp)) { Text(permissions?.str("currentName")?.ifBlank { permissions?.str("current") ?: "" }?.ifBlank { "Permissions: not exposed" } ?: "Permissions: not exposed", style = MaterialTheme.typography.bodySmall) } }
