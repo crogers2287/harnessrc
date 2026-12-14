@@ -1387,6 +1387,7 @@ function Conversation({
             childId={route.agent}
             activity={route.tab === 'activity'}
             select={(agent) => navigate({ session: session.id, view: 'subagents', agent })}
+            openSession={(id) => navigate({ session: id })}
             renderEvent={(event) => <EventCard event={event} />}
           />
         </GalleryProvider>

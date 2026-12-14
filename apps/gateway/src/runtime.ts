@@ -1,6 +1,12 @@
 import { ClaudeQuestions } from './claude-questions.ts';
 import { ClaudeGoals } from '../../../packages/adapters/src/transcripts.ts';
 import { SubagentReader } from '../../../packages/adapters/src/subagents.ts';
+import {
+  claudeProjectDir,
+  teamLeadFromConfig,
+  teamMarker,
+} from '../../../packages/adapters/src/claude-teams.ts';
+import path from 'node:path';
 import { CodexExecWorkers } from './codex-exec-workers.ts';
 import { importNativeImage } from './artifacts.ts';
 import { ClaudeSteering } from './claude-steering.ts';
@@ -396,12 +402,15 @@ export class Runtime extends EventEmitter {
             this.store.saveInteraction(i);
           } /* Queue generation checks prevent delivery to replacements. */
         }
+        await this.linkTeammate(s);
+        s.parentSessionId ??= old?.parentSessionId;
         this.store.saveSession(s);
         if (adapter) this.adapters.set(s.id, adapter);
       }
       for (const s of this.store.sessions().filter((s) => s.hostId === hostId && !seen.has(s.id))) {
         s.status = 'ended';
         s.connected = false;
+        if (!s.parentSessionId) await this.linkTeammate(s);
         this.store.saveSession(s);
       }
       this.emit('change');
@@ -416,6 +425,42 @@ export class Runtime extends EventEmitter {
     } finally {
       this.refreshing.delete(hostId);
     }
+  }
+  /**
+   * Claude Code agent-team teammates that run as their own process (one Herdr pane each) name
+   * their team in their transcript; the team names its lead. Nest them under the lead's session.
+   */
+  private async linkTeammate(s: Session) {
+    if (s.harness !== 'claude' || s.nativeSessionKind !== 'id' || !s.cwd) return;
+    if (!/^[0-9a-f-]{36}$/.test(s.nativeSessionId)) return;
+    const root = this.config.transcripts.claude;
+    const marker = await teamMarker(
+      path.join(claudeProjectDir(root, s.cwd), `${s.nativeSessionId}.jsonl`),
+    ).catch(() => undefined);
+    if (!marker) return;
+    const configured = await teamLeadFromConfig(root, marker.team);
+    const prefix = /^session-([0-9a-f]{8})$/.exec(marker.team)?.[1];
+    const leads = this.store
+      .sessions()
+      .filter(
+        (x) =>
+          x.id !== s.id &&
+          x.hostId === s.hostId &&
+          x.harness === 'claude' &&
+          x.nativeSessionKind === 'id' &&
+          x.nativeSessionId !== s.nativeSessionId &&
+          (configured
+            ? x.nativeSessionId === configured
+            : !!prefix && x.nativeSessionId.startsWith(prefix)),
+      )
+      .sort(
+        (a, b) =>
+          Number(b.status !== 'ended') - Number(a.status !== 'ended') ||
+          b.lastActivity.localeCompare(a.lastActivity),
+      );
+    if (!leads.length || (!configured && new Set(leads.map((x) => x.nativeSessionId)).size > 1))
+      return;
+    s.parentSessionId = leads[0].id;
   }
   async readConversations() {
     await Promise.allSettled(

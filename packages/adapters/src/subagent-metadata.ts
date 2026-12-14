@@ -19,6 +19,8 @@ type Summary = {
   messages: TeamMessage[];
   /** Agent-team messages this transcript sent with SendMessage: recipient and summary. */
   sent: { to: string; summary: string; at: string }[];
+  /** When this agent approved its lead's shutdown request; its process exits right after. */
+  shutdownAt?: number;
 };
 const entity = (text: string) =>
   text.replace(
@@ -212,6 +214,14 @@ export class SubagentMetadata {
             });
             if (summary.sent.length > 200) summary.sent.splice(0, summary.sent.length - 200);
           }
+          const reply = typeof input.message === 'object' && input.message ? input.message : input;
+          if (
+            block.name === 'SendMessage' &&
+            reply.type === 'shutdown_response' &&
+            reply.approve === true &&
+            Number.isFinite(at)
+          )
+            summary.shutdownAt = at;
         }
       } else if (record.type === 'user' && !record.isMeta) {
         status('working');

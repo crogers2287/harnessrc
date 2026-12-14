@@ -17,12 +17,14 @@ export function Subagents({
   childId,
   activity = false,
   select,
+  openSession,
   renderEvent,
 }: {
   sessionId: string;
   childId?: string;
   activity?: boolean;
   select: (id: string) => void;
+  openSession?: (id: string) => void;
   renderEvent: (event: Event) => React.ReactNode;
 }) {
   const catalog = useAgentCatalog(sessionId);
@@ -62,6 +64,9 @@ export function Subagents({
       activity={activity}
       name={child?.name}
       model={child?.model}
+      direct={
+        child?.sessionId && openSession ? () => openSession(child.sessionId!) : undefined
+      }
       renderEvent={renderEvent}
     />
   );
@@ -72,6 +77,7 @@ function AgentTranscript({
   activity,
   name,
   model,
+  direct,
   renderEvent,
 }: {
   sessionId: string;
@@ -79,6 +85,7 @@ function AgentTranscript({
   activity: boolean;
   name?: string;
   model?: string;
+  direct?: () => void;
   renderEvent: (event: Event) => React.ReactNode;
 }) {
   const historyKey = `${sessionId}:${childId}`;
@@ -152,7 +159,14 @@ function AgentTranscript({
     <>
       <div className="agent-readonly">
         <span>{name || 'Sub-agent conversation'}</span>
-        <span>View only · {model || 'Model not reported'}</span>
+        <span>
+          {direct ? 'Teammate' : 'View only'} · {model || 'Model not reported'}
+        </span>
+        {direct && (
+          <button type="button" className="secondary" onClick={direct}>
+            Message directly
+          </button>
+        )}
       </div>
       <div
         className="agent-transcript conversation-scroll"

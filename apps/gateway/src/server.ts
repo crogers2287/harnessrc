@@ -717,11 +717,28 @@ export async function createGateway(
           })),
       };
     }
+    if (!runtime.subagents.supported(session))
+      return { supported: false, subagents: [], messages: [] };
+    const result = await runtime.subagents.catalog(session);
+    // Pane teammates are also Relay sessions of their own: link the ones this device may open so
+    // a teammate can be messaged directly, and trust Herdr when it says the process is gone.
+    const panes = store
+      .sessions()
+      .filter((x) => x.parentSessionId === id && x.hostId === session.hostId);
     return {
-      supported: runtime.subagents.supported(session),
-      ...(runtime.subagents.supported(session)
-        ? await runtime.subagents.catalog(session)
-        : { subagents: [], messages: [] }),
+      supported: true,
+      ...result,
+      subagents: result.subagents.map((agent) => {
+        const own = agent.pane
+          ? panes.find((x) => x.nativeSessionId === agent.nativeSessionId)
+          : undefined;
+        if (!own) return agent;
+        return {
+          ...agent,
+          status: own.status === 'ended' && agent.status === 'working' ? 'ended' : agent.status,
+          ...(auth.allowed(req.device, own.id) ? { sessionId: own.id } : {}),
+        };
+      }),
     };
   });
   app.get('/api/sessions/:id/subagents/:child/events', async (req) => {

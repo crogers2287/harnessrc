@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { redact, type Event, type Session } from '@harnessrc/protocol';
 import { JsonlAdapter, resolveTranscript } from './transcripts.ts';
 import { SubagentMetadata, type TeamMessage } from './subagent-metadata.ts';
+import { teamLedBy, teamMarker, type TeamMarker } from './claude-teams.ts';
 
 export type Subagent = {
   id: string;
@@ -21,6 +22,10 @@ export type Subagent = {
   color?: string;
   description?: string;
   lastAction?: string;
+  /** Pane teammates run as their own Claude Code process; this is that process's native session. */
+  pane?: boolean;
+  /** The teammate's own Relay session, when the device may open it (set by the gateway). */
+  sessionId?: string;
 };
 export type TeamFeedMessage = TeamMessage & { to: string };
 export type AgentCatalogResult = { subagents: Subagent[]; messages: TeamFeedMessage[] };
@@ -93,6 +98,7 @@ export class SubagentReader {
     const root = await realpath(this.roots[s.harness as 'claude' | 'codex']);
     const candidates: string[] = [];
     const workflowOf = new Map<string, { id: string; label?: string }>();
+    const paneOf = new Map<string, TeamMarker>();
     let parentSummary: Awaited<ReturnType<SubagentMetadata['read']>> | undefined;
     if (s.harness === 'claude') {
       const parent = await resolveTranscript(s, root);
@@ -128,6 +134,21 @@ export class SubagentReader {
             candidates.push(file);
             workflowOf.set(file, { id: run.name, label });
           }
+      }
+      // Pane teammates: separate Claude Code processes whose transcripts sit beside the lead's and
+      // name the lead's team. Only transcripts touched since the lead's own began can belong to it.
+      const born = (await stat(parent)).birthtimeMs || 0;
+      const siblings = await readdir(path.dirname(parent), { withFileTypes: true }).catch(() => []);
+      for (const sibling of siblings.slice(0, 5000)) {
+        if (!sibling.isFile() || !/^[0-9a-f-]{36}\.jsonl$/.test(sibling.name)) continue;
+        if (sibling.name === `${s.nativeSessionId}.jsonl`) continue;
+        const file = path.join(path.dirname(parent), sibling.name);
+        const info = await stat(file).catch(() => undefined);
+        if (!info || info.mtimeMs < born) continue;
+        const marker = await teamMarker(file);
+        if (!marker || !(await teamLedBy(root, marker.team, s.nativeSessionId))) continue;
+        candidates.push(file);
+        paneOf.set(file, marker);
       }
       if (candidates.length) parentSummary = await this.summaries.read(parent, s.harness);
     } else {
@@ -198,12 +219,21 @@ export class SubagentReader {
       const worker = meta?.source === 'exec' ? workers.get(meta.id) : undefined;
       if (s.harness === 'codex' && spawn?.parent_thread_id !== s.nativeSessionId && !worker)
         continue;
+      const pane = paneOf.get(candidate);
       const nativeSessionId =
-        s.harness === 'codex' ? meta.id : path.basename(file, '.jsonl').slice(6);
+        s.harness === 'codex'
+          ? meta.id
+          : pane
+            ? path.basename(file, '.jsonl')
+            : path.basename(file, '.jsonl').slice(6);
       if (typeof nativeSessionId !== 'string' || !/^[a-zA-Z0-9_-]{1,160}$/.test(nativeSessionId))
         continue;
       const summary = await this.summaries.read(file, s.harness);
-      const agentMeta = s.harness === 'claude' ? await readMeta(file) : {};
+      const agentMeta: Meta = pane
+        ? { name: pane.agent, teamName: pane.team }
+        : s.harness === 'claude'
+          ? await readMeta(file)
+          : {};
       const workflow = workflowOf.get(candidate);
       const ended =
         parentSummary?.ended.get(nativeSessionId) ??
@@ -228,7 +258,11 @@ export class SubagentReader {
         updatedAt: info.mtime.toISOString(),
         status:
           worker?.status ??
-          (ended && ended.at + 15000 >= summary.at ? ended.status : summary.status),
+          (pane && summary.shutdownAt
+            ? 'ended'
+            : ended && ended.at + 15000 >= summary.at
+              ? ended.status
+              : summary.status),
         kind,
         group: workflow?.id ?? agentMeta.teamName,
         groupLabel: workflow ? (workflow.label ?? workflow.id) : agentMeta.teamName,
@@ -236,6 +270,7 @@ export class SubagentReader {
         color: agentMeta.color && COLORS.has(agentMeta.color) ? agentMeta.color : undefined,
         description: agentMeta.description,
         lastAction: summary.lastAction,
+        ...(pane ? { pane: true } : {}),
         file,
         inbox: summary.messages,
         sent: summary.sent,
