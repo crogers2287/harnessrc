@@ -85,8 +85,13 @@ export async function createGateway(
   const providerSwaps = new ProviderSwaps(runtime, launcher);
   const tailnet = new TailnetAuth(options.tailnetLookup);
   const auth = new Auth(store, config.dataDir);
-  const relayOrigins = new Set([new URL(config.origin).origin, ...(config.tailnet ? [new URL(config.tailnet.endpoint).origin] : [])]);
-  const previewOrigins = [...new Set(config.workbenchPreviewOrigins ?? [])].filter(origin => !relayOrigins.has(origin));
+  const relayOrigins = new Set([
+    new URL(config.origin).origin,
+    ...(config.tailnet ? [new URL(config.tailnet.endpoint).origin] : []),
+  ]);
+  const previewOrigins = [...new Set(config.workbenchPreviewOrigins ?? [])].filter(
+    (origin) => !relayOrigins.has(origin),
+  );
   const app = Fastify({ logger: false, bodyLimit: 256 * 1024, trustProxy: false });
   app.addContentTypeParser(
     'application/octet-stream',
@@ -136,7 +141,10 @@ export async function createGateway(
     ];
     if (req.headers.origin && !origins.includes(req.headers.origin))
       return reply.code(403).send({ error: 'Origin not allowed' });
-    if ((url === '/ws' || url.endsWith('/workbench-terminal/stream')) && !origins.includes(req.headers.origin ?? ''))
+    if (
+      (url === '/ws' || url.endsWith('/workbench-terminal/stream')) &&
+      !origins.includes(req.headers.origin ?? '')
+    )
       return reply.code(403).send({ error: 'WebSocket origin required' });
     if (config.tailnet && req.headers.origin && origins.includes(req.headers.origin)) {
       reply
@@ -579,61 +587,105 @@ export async function createGateway(
   }));
   // Cleanup is an explicit, reversible review operation. Only ended or saved
   // native sessions are eligible; offline/unknown or live idle sessions stay visible.
-  app.get('/api/workbench/preview-origins', async req => ({ origins: req.device.admin ? previewOrigins : [] }));
+  app.get('/api/workbench/preview-origins', async (req) => ({
+    origins: req.device.admin ? previewOrigins : [],
+  }));
   // Generated single-file HTML receives an opaque sandbox origin. The route
   // only serves already-published artifacts, never arbitrary filesystem paths.
   app.get('/api/sessions/:id/workbench-html/:file', async (req, reply) => {
-    const {id,file}=z.object({id:z.string(),file:z.uuid()}).parse(req.params);
-    check(req,id);
-    if(!store.db.prepare('SELECT 1 FROM artifacts WHERE session_id=? AND attachment_id=?').get(id,file))
-      return reply.code(404).send({error:'Published artifact not found'});
-    const {row,bytes}=runtime.attachments.read(store.session(id),file,true);
-    if(!/\.html?$/i.test(String(row.name))||bytes.length>5*1024*1024)
-      return reply.code(415).send({error:'Preview supports published HTML under 5 MiB'});
-    const policy = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors " + [...relayOrigins].join(' ');
-    return reply.header('Content-Security-Policy',policy)
-      .header('Cache-Control','private, no-store')
-      .header('Permissions-Policy','camera=(), microphone=(), geolocation=(), payment=(), usb=()')
-      .header('Referrer-Policy','no-referrer')
-      .header('X-Content-Type-Options','nosniff')
-      .type('text/html; charset=utf-8').send(bytes);
+    const { id, file } = z.object({ id: z.string(), file: z.uuid() }).parse(req.params);
+    check(req, id);
+    if (
+      !store.db
+        .prepare('SELECT 1 FROM artifacts WHERE session_id=? AND attachment_id=?')
+        .get(id, file)
+    )
+      return reply.code(404).send({ error: 'Published artifact not found' });
+    const { row, bytes } = runtime.attachments.read(store.session(id), file, true);
+    if (!/\.html?$/i.test(String(row.name)) || bytes.length > 5 * 1024 * 1024)
+      return reply.code(415).send({ error: 'Preview supports published HTML under 5 MiB' });
+    const policy =
+      "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors " +
+      [...relayOrigins].join(' ');
+    return reply
+      .header('Content-Security-Policy', policy)
+      .header('Cache-Control', 'private, no-store')
+      .header('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()')
+      .header('Referrer-Policy', 'no-referrer')
+      .header('X-Content-Type-Options', 'nosniff')
+      .type('text/html; charset=utf-8')
+      .send(bytes);
   });
-  app.get('/api/sessions/:id/workbench-artifacts', async req => {
+  app.get('/api/sessions/:id/workbench-artifacts', async (req) => {
     const { id } = z.object({ id: z.string() }).parse(req.params);
     check(req, id);
-    const { before } = z.object({ before: z.coerce.number().int().positive().default(Number.MAX_SAFE_INTEGER) }).parse(req.query);
-    const rows = store.db.prepare(`SELECT sequence,body FROM events WHERE session_id=? AND sequence<?
+    const { before } = z
+      .object({ before: z.coerce.number().int().positive().default(Number.MAX_SAFE_INTEGER) })
+      .parse(req.query);
+    const rows = store.db
+      .prepare(
+        `SELECT sequence,body FROM events WHERE session_id=? AND sequence<?
       AND (json_extract(body,'$.kind')='artifact.created' OR json_type(body,'$.data.nativeFiles')='array')
-      ORDER BY sequence DESC LIMIT 50`).all(id,before);
-    return { events: rows.map(row => ({...JSON.parse(String(row.body)),sequence:Number(row.sequence)})), hasMore: rows.length === 50 };
+      ORDER BY sequence DESC LIMIT 50`,
+      )
+      .all(id, before);
+    return {
+      events: rows.map((row) => ({
+        ...JSON.parse(String(row.body)),
+        sequence: Number(row.sequence),
+      })),
+      hasMore: rows.length === 50,
+    };
   });
-  app.post('/api/workbench/archive', async req => {
-    const { ids, protectedIds } = z.object({
-      ids: z.array(z.string().min(1).max(128)).min(1).max(100),
-      protectedIds: z.array(z.string().min(1).max(128)).max(1000).default([]),
-    }).strict().parse(req.body);
+  app.post('/api/workbench/archive', async (req) => {
+    const { ids, protectedIds } = z
+      .object({
+        ids: z.array(z.string().min(1).max(128)).min(1).max(100),
+        protectedIds: z.array(z.string().min(1).max(128)).max(1000).default([]),
+      })
+      .strict()
+      .parse(req.body);
     const protectedSet = new Set(protectedIds);
     const cutoff = Date.now() - 30 * 86400000;
-    const results = store.transaction(() => [...new Set(ids)].map(id => {
-      const view = sessionViews(req.device, true).find(s => s.id === id);
-      const reject = (reason: string) => ({ id, archived: false, reason });
-      if (!view || !view.canManage) return reject('Session unavailable or not controllable');
-      if (protectedSet.has(id) || view.pinned || view.archived) return reject('Protected or already archived');
-      if (view.status === 'working' || view.status === 'blocked' || view.status === 'unknown' ||
+    const results = store.transaction(() =>
+      [...new Set(ids)].map((id) => {
+        const view = sessionViews(req.device, true).find((s) => s.id === id);
+        const reject = (reason: string) => ({ id, archived: false, reason });
+        if (!view || !view.canManage) return reject('Session unavailable or not controllable');
+        if (protectedSet.has(id) || view.pinned || view.archived)
+          return reject('Protected or already archived');
+        if (
+          view.status === 'working' ||
+          view.status === 'blocked' ||
+          view.status === 'unknown' ||
           (view.status !== 'ended' && view.presence !== 'saved') ||
-          (view.connected && view.status !== 'ended')) return reject('Native session not safely inactive');
-      const activity = Date.parse(view.lastActivity);
-      if (!Number.isFinite(activity) || activity > cutoff) return reject('Recent or unknown activity');
-      if (store.tasks(id).some(t => !['completed','failed','cancelled'].includes(t.status)) ||
-          store.interactions(id).some(i => ['pending','answered','responding','uncertain'].includes(i.status)) ||
-          store.db.prepare("SELECT 1 FROM message_receipts WHERE session_id=? AND status IN ('sending','uncertain')").get(id) ||
-          store.db.prepare("SELECT 1 FROM workbench_shells WHERE json_extract(key,'$[0]')=?").get(id))
-        return reject('Outstanding work, interaction, delivery or terminal');
-      store.db.prepare('INSERT OR IGNORE INTO session_preferences(session_id) VALUES(?)').run(id);
-      store.db.prepare('UPDATE session_preferences SET archived=1 WHERE session_id=?').run(id);
-      store.audit(req.device.id, 'workbench.archive', id, {});
-      return { id, archived: true, reason: 'Archived without terminating native session' };
-    }));
+          (view.connected && view.status !== 'ended')
+        )
+          return reject('Native session not safely inactive');
+        const activity = Date.parse(view.lastActivity);
+        if (!Number.isFinite(activity) || activity > cutoff)
+          return reject('Recent or unknown activity');
+        if (
+          store.tasks(id).some((t) => !['completed', 'failed', 'cancelled'].includes(t.status)) ||
+          store
+            .interactions(id)
+            .some((i) => ['pending', 'answered', 'responding', 'uncertain'].includes(i.status)) ||
+          store.db
+            .prepare(
+              "SELECT 1 FROM message_receipts WHERE session_id=? AND status IN ('sending','uncertain')",
+            )
+            .get(id) ||
+          store.db
+            .prepare("SELECT 1 FROM workbench_shells WHERE json_extract(key,'$[0]')=?")
+            .get(id)
+        )
+          return reject('Outstanding work, interaction, delivery or terminal');
+        store.db.prepare('INSERT OR IGNORE INTO session_preferences(session_id) VALUES(?)').run(id);
+        store.db.prepare('UPDATE session_preferences SET archived=1 WHERE session_id=?').run(id);
+        store.audit(req.device.id, 'workbench.archive', id, {});
+        return { id, archived: true, reason: 'Archived without terminating native session' };
+      }),
+    );
     for (const result of results) if (result.archived) store.emit('change', result.id);
     return { results };
   });
@@ -987,7 +1039,23 @@ export async function createGateway(
       AND (json_extract(body,'$.data.taskId')=? OR json_extract(body,'$.data.requestId')=?) LIMIT 1`,
       )
       .get(id, nativeId, nativeId);
-    return { nativeSeen: !!echo, confirmed: receipt.status === 'confirmed' };
+    // A Claude steer claimed by a hook that never acknowledged it (hook killed, turn
+    // interrupted) or invalidated by a restart will never echo: say so instead of
+    // leaving the bubble waiting forever. Claimed rows are never re-delivered.
+    const hook = echo
+      ? undefined
+      : (store.db
+          .prepare('SELECT status,created_at FROM claude_hook_messages WHERE id=? AND session_id=?')
+          .get(requestId, id) as { status: string; created_at: string } | undefined);
+    const lost =
+      !!hook &&
+      (hook.status === 'stale' ||
+        (hook.status === 'claimed' && Date.now() - Date.parse(hook.created_at) > 120_000));
+    return {
+      nativeSeen: !!echo,
+      confirmed: receipt.status === 'confirmed',
+      ...(lost ? { lost: true } : {}),
+    };
   });
   app.post('/api/sessions/:id/commands', async (req) => {
     const { id } = req.params as { id: string };

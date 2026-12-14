@@ -51,6 +51,11 @@ export function useOutgoing(sessionId: string, events: Event[]) {
             // optimistic chat bubble until the native transcript contains it.
             if (!cancelled && result.nativeSeen === true) {
               setItems((old) => old.filter((x) => x.key !== item.key));
+            } else if (!cancelled && result.lost === true && item.state !== 'uncertain') {
+              // The hook took the steer but never confirmed it reached the agent.
+              setItems((old) =>
+                old.map((x) => (x.key === item.key ? { ...x, state: 'uncertain' } : x)),
+              );
             } else if (!cancelled && result.confirmed === true && item.state === 'uncertain') {
               // A recovered acknowledgement settles delivery, while the single bubble
               // remains visible until its native conversation echo arrives.
@@ -167,12 +172,16 @@ export function OutgoingMessages({
                 ? item.delivery === 'next-step'
                   ? 'Delivered · applies at the next supported step'
                   : 'Delivered · waiting for agent response'
-                : 'Delivery not confirmed. Check the conversation before sending again.'}
+                : item.delivery === 'next-step'
+                  ? 'This steer may not have reached the agent. Restore it to send again, or dismiss it.'
+                  : 'Delivery not confirmed. Check the conversation before sending again.'}
             {item.state === 'uncertain' && (
               <>
-                <button type="button" onClick={() => void retry(item)}>
-                  Retry safely
-                </button>
+                {item.delivery !== 'next-step' && (
+                  <button type="button" onClick={() => void retry(item)}>
+                    Retry safely
+                  </button>
+                )}
                 <button type="button" onClick={() => restore(item.prompt)}>
                   Restore draft
                 </button>
@@ -182,6 +191,13 @@ export function OutgoingMessages({
               </>
             )}
           </div>
+          {item.state === 'confirmed' && (
+            <div className="message-actions">
+              <button type="button" onClick={() => dismiss(item.key)}>
+                Dismiss
+              </button>
+            </div>
+          )}
         </article>
       ))}
     </>

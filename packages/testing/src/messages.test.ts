@@ -324,3 +324,60 @@ test('native delivery markers become task identity without leaking into either c
     await f.close();
   }
 });
+
+test('receipt reports a Claude steer the hook claimed but never acknowledged as lost', async () => {
+  const f = await fixture({ startRuntime: false });
+  try {
+    const db = f.gateway.store.db;
+    const receipt = (key: string) =>
+      db
+        .prepare('INSERT INTO message_receipts VALUES(?,?,?,?,?,?,?)')
+        .run(
+          key,
+          'device',
+          f.session.id,
+          'hash',
+          'confirmed',
+          '{"mode":"steer"}',
+          new Date().toISOString(),
+        );
+    const hook = (key: string, status: string, at: Date) =>
+      db
+        .prepare('INSERT INTO claude_hook_messages VALUES(?,?,?,?,?,?,?,?,?,?)')
+        .run(key, f.session.id, 'gen', '1:2', 'p', 'p', '[]', status, null, at.toISOString());
+    const get = async (key: string) =>
+      (
+        await f.gateway.app.inject({
+          url: `/api/sessions/${f.session.id}/message-receipts/${key}`,
+          headers: f.headers,
+        })
+      ).json();
+    const old = new Date(Date.now() - 5 * 60_000);
+    const fresh = randomUUID(),
+      stuck = randomUUID(),
+      stale = randomUUID(),
+      done = randomUUID(),
+      echoed = randomUUID();
+    for (const k of [fresh, stuck, stale, done, echoed]) receipt(k);
+    hook(fresh, 'claimed', new Date());
+    hook(stuck, 'claimed', old);
+    hook(stale, 'stale', new Date());
+    hook(done, 'delivered', old);
+    hook(echoed, 'claimed', old);
+    f.gateway.store.event(f.session, {
+      sourceId: `claude-hook:steer:${echoed}`,
+      kind: 'user.message',
+      timestamp: new Date().toISOString(),
+      data: { requestId: echoed, text: 'echoed' },
+    });
+    assert.equal((await get(fresh)).lost, undefined, 'a just-claimed steer is still in flight');
+    assert.equal((await get(stuck)).lost, true);
+    assert.equal((await get(stale)).lost, true);
+    assert.equal((await get(done)).lost, undefined);
+    const e = await get(echoed);
+    assert.equal(e.nativeSeen, true);
+    assert.equal(e.lost, undefined);
+  } finally {
+    await f.close();
+  }
+});
