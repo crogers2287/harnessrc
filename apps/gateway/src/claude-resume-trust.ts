@@ -1,17 +1,29 @@
 import type { HerdrClient } from '../../../packages/herdr/src/index.ts';
 
-/** Only the selected project's bootstrap prompt, after an authorized launch/restart. */
-export function isClaudeFolderTrust(visible: string, recent: string, cwd: string) {
-  const compact = (value: string) => value.replace(/\s/g, '');
+/**
+ * Only the selected project's bootstrap prompt, after an authorized launch/restart. Returns the
+ * option the cursor is on: Claude Code has shipped this menu with the cursor on "No, exit"
+ * (older) and on "Yes, I trust this folder" (2.1.345, lowercase "enter to confirm").
+ */
+export function isClaudeFolderTrust(
+  visible: string,
+  recent: string,
+  cwd: string,
+): 'no' | 'yes' | undefined {
+  const compact = (value: string) => value.replace(/\s/g, '').toLowerCase();
   const screen = compact(visible),
     history = compact(recent);
-  return (
-    screen.includes('❯No,exit') &&
-    screen.includes('Yes,Itrustthisfold') &&
-    screen.includes('Entertoconfirm') &&
-    history.includes(`Accessingworkspace:${compact(cwd)}`) &&
-    history.includes('Isthisaprojectyoucreatedoroneyoutrust?')
-  );
+  if (
+    !screen.includes('no,exit') ||
+    !screen.includes('yes,itrustthisfold') ||
+    !screen.includes('entertoconfirm') ||
+    !history.includes(`accessingworkspace:${compact(cwd)}`) ||
+    !history.includes('isthisaprojectyoucreatedoroneyoutrust?')
+  )
+    return undefined;
+  const on = (option: string) => ['❯', '›'].some((glyph) => screen.includes(glyph + option));
+  if (on('no,exit')) return on('yes,itrust') ? undefined : 'no';
+  return on('yes,itrust') ? 'yes' : undefined;
 }
 export async function acceptClaudeResumeTrust(
   client: HerdrClient,
@@ -38,7 +50,8 @@ export async function acceptClaudeResumeTrust(
     source: 'recent_unwrapped',
     lines: 150,
   });
-  if (!isClaudeFolderTrust(visible.text, recent.text, cwd)) return false;
+  const cursor = isClaudeFolderTrust(visible.text, recent.text, cwd);
+  if (!cursor) return false;
   const fresh = await client.request('agent.get', { target: pane });
   if (
     fresh.agent.terminal_id !== terminal ||
@@ -53,6 +66,9 @@ export async function acceptClaudeResumeTrust(
   )
     return false;
   // Herdr owns input delivery; no shell commands or arbitrary approvals are generated.
-  await client.request('agent.send_keys', { target: pane, keys: ['down', 'enter'] });
+  await client.request('agent.send_keys', {
+    target: pane,
+    keys: cursor === 'no' ? ['down', 'enter'] : ['enter'],
+  });
   return true;
 }

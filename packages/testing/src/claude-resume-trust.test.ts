@@ -13,6 +13,16 @@ test('Claude bootstrap matcher joins narrow terminal wrapping but rejects other 
   assert.ok(!isClaudeFolderTrust(visible, recent, '/projects/another'));
   assert.ok(!isClaudeFolderTrust('Allow Bash? Yes No', recent, '/projects/example'));
   assert.ok(!isClaudeFolderTrust(visible.replace('❯ No,', 'No,'), recent, '/projects/example'));
+  assert.equal(isClaudeFolderTrust(visible, recent, '/projects/example'), 'no');
+  // Claude Code 2.1.345: lowercase hint, cursor already on Yes.
+  assert.equal(
+    isClaudeFolderTrust(
+      '  No, exit\n› Yes, I trust this folder\n\nenter to confirm · esc to cancel',
+      recent,
+      '/projects/example',
+    ),
+    'yes',
+  );
 });
 test('startup continuation requires the exact live Herdr owner and sends only fixed native keys', async () => {
   for (const changed of [false, true]) {

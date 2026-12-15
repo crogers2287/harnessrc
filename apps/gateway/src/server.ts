@@ -5,7 +5,7 @@ import { RelayClient } from '../../mcp/src/client.ts';
 import { registerWorkbenchFiles } from './workbench-files.ts';
 import { registerWorkbenchTerminals } from './workbench-terminal.ts';
 import { dshTerminalOutput } from './dsh-terminal.ts';
-import { terminalPrompt } from './terminal-prompt.ts';
+import { answerTerminalPrompt, terminalPrompt } from './terminal-prompt.ts';
 import { taskInputSchema } from '@harnessrc/protocol';
 import { SessionCommands } from './commands.ts';
 import { notificationFeed } from './notifications.ts';
@@ -743,6 +743,23 @@ export async function createGateway(
     const prompt = await terminalPrompt(runtime, id);
     if (!prompt) return reply.code(404).send({ error: 'No terminal prompt to show' });
     return prompt;
+  });
+  app.post('/api/sessions/:id/terminal-prompt/answer', async (req) => {
+    const { id } = z.object({ id: z.string() }).parse(req.params);
+    check(req, id, true);
+    const body = z
+      .union([
+        z.object({
+          choice: z.number().int().min(0).max(11),
+          seen: z.object({
+            options: z.array(z.string().max(200)).min(2).max(12),
+            selected: z.number().int().min(0).max(11),
+          }),
+        }),
+        z.object({ key: z.enum(['up', 'down', 'enter', 'esc']) }),
+      ])
+      .parse(req.body);
+    return answerTerminalPrompt(runtime, id, req.device.id, body);
   });
   app.get('/api/sessions/:id/goal', async (req) => {
     const { id } = req.params as { id: string };

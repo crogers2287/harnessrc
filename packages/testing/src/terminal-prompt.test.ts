@@ -5,6 +5,8 @@ import path from 'node:path';
 import { fixture } from './helpers.ts';
 import {
   cleanScreen,
+  menuKeys,
+  parseMenu,
   TERMINAL_PROMPT_MAX_CHARS,
 } from '../../../apps/gateway/src/terminal-prompt.ts';
 
@@ -97,20 +99,99 @@ test('terminal prompt is shown only for a blocked herdr-cli session with no open
     assert.equal((await get()).statusCode, 200);
     assert.equal(reads.length, before + 2);
 
-    // Not blocked: nothing to show and the pane is not read.
+    // Not blocked and no menu on screen (an ordinary idle composer): nothing to show.
     f.mock.status = 'working';
     await f.gateway.runtime.refresh('test');
     assert.equal(f.session.status, 'working');
-    const idle = await get();
-    assert.equal(idle.statusCode, 404);
-    assert.equal(reads.length, before + 2);
+    const sent: any[] = [];
+    let current = '────\n❯ Try "fix lint errors"\n────\n  ⏵⏵ bypass permissions on';
+    client.request = async (method, params: any) => {
+      methods.push(method);
+      if (method === 'agent.send_keys') {
+        sent.push(params);
+        return {};
+      }
+      if (method !== 'pane.read') return herdr(method, params);
+      reads.push(params);
+      return { read: { text: current } };
+    };
+    assert.equal((await get()).statusCode, 404);
     assert.ok(
       !methods.some((m) => /send_keys|prompt|send_text/.test(m)),
-      'the fallback never sends input to the pane',
+      'reading the screen never sends input to the pane',
     );
+
+    // A startup menu leaves the session idle/working, yet its options come back to answer.
+    current = trust;
+    const menu = await get();
+    assert.equal(menu.statusCode, 200, menu.body);
+    assert.deepEqual(menu.json().menu, {
+      options: ['No, exit', 'Yes, I trust this folder'],
+      selected: 1,
+    });
+    const answer = (body: unknown, headers = f.headers) =>
+      f.gateway.app.inject({
+        method: 'POST',
+        url: `/api/sessions/${s.id}/terminal-prompt/answer`,
+        headers,
+        payload: body as any,
+      });
+    // A read-only grant cannot answer.
+    assert.equal((await answer({ key: 'enter' }, stranger)).statusCode, 403);
+    // The menu the user saw must still be on screen: a different highlight is refused.
+    const stale = await answer({ choice: 0, seen: { ...menu.json().menu, selected: 0 } });
+    assert.equal(stale.statusCode, 409, stale.body);
+    assert.equal(sent.length, 0);
+    const picked = await answer({ choice: 0, seen: menu.json().menu });
+    assert.equal(picked.statusCode, 200, picked.body);
+    assert.deepEqual(sent, [{ target: s.paneId, keys: ['up', 'enter'] }]);
+    // Keys outside the allowlist are rejected before any read.
+    assert.equal((await answer({ key: 'ctrl+c' })).statusCode, 400);
+    // Once the prompt is gone nothing more is sent.
+    current = '────\n❯ \n────';
+    assert.equal((await answer({ key: 'enter' })).statusCode, 409);
+    assert.equal(sent.length, 1);
   } finally {
     await f.close();
   }
+});
+
+const trust = [
+  'Accessing workspace:',
+  '',
+  '/projects/example',
+  '',
+  'Quick safety check: Is this a project you created or one you trust?',
+  '',
+  '  No, exit',
+  '› Yes, I trust this folder',
+  '',
+  'enter to confirm · esc to cancel',
+].join('\n');
+
+test('menus parse from Claude and Codex screens and ordinary screens do not', () => {
+  assert.deepEqual(parseMenu(trust), {
+    options: ['No, exit', 'Yes, I trust this folder'],
+    selected: 1,
+  });
+  assert.deepEqual(parseMenu(cleanScreen(screen)), { options: ['1. Yes', '2. No'], selected: 0 });
+  // Codex: numbered options with indented descriptions under each.
+  const codex = [
+    'Do you trust the contents of this directory?',
+    '',
+    '› 1. Yes, continue',
+    '     Codex can work here without asking.',
+    '  2. No, quit',
+    '     Exit Codex.',
+    '',
+    '  Press enter to continue',
+  ].join('\n');
+  assert.deepEqual(parseMenu(codex), { options: ['1. Yes, continue', '2. No, quit'], selected: 0 });
+  assert.equal(parseMenu('────\n❯ Try "fix lint errors"\n────\n  esc to interrupt'), undefined);
+  assert.equal(parseMenu('❯ only one\n\nEnter to confirm'), undefined);
+  assert.equal(parseMenu('  1. Yes\n  2. No\n\nEnter to confirm'), undefined, 'no cursor');
+  assert.deepEqual(menuKeys({ options: ['a', 'b', 'c'], selected: 2 }, 0), ['up', 'up', 'enter']);
+  assert.deepEqual(menuKeys({ options: ['a', 'b'], selected: 0 }, 0), ['enter']);
 });
 
 test('terminal prompt text is capped to its tail and redacted', () => {

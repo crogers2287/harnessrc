@@ -11,17 +11,73 @@ export function hasOpenInteraction(interactions: Interaction[], now = Date.now()
 }
 
 /**
- * A Claude Code question asked while the gateway was down never reaches Relay: the hook fails
- * open and the prompt exists only in the terminal. Herdr still reports the pane as blocked, so
- * show the terminal's screen (read-only) to explain what the agent is waiting on.
+ * Some prompts exist only in the terminal: a Claude Code question asked while the gateway was
+ * down (the hook fails open), or a startup menu such as Claude's folder-trust check or Codex's
+ * trust prompt, which Herdr reports as idle. Relay shows the screen and, where it can parse a
+ * menu, lets the user pick an option from the chat.
  */
 export function terminalPromptEligible(session: Session, interactions: Interaction[]) {
   return (
-    session.status === 'blocked' &&
     session.ownership === 'herdr-cli' &&
     !!session.paneId &&
+    !['ended', 'offline', 'done'].includes(session.status) &&
     !hasOpenInteraction(interactions)
   );
+}
+
+export type TerminalMenu = { options: string[]; selected: number };
+const FOOTER =
+  /\b(?:enter|return) to (?:confirm|select|continue|submit|choose)\b|\besc to (?:cancel|go back|exit)\b|\bpress enter to continue\b|↑\/?↓ to (?:navigate|select|move)/i;
+const CURSOR = /^(\s*)([❯›▶➤>])\s+(\S.*)$/;
+
+/**
+ * A terminal selection menu: option lines at one indent, exactly one marked by a cursor glyph,
+ * followed by a key hint footer. Anything less certain is not a menu; the screen still shows.
+ */
+export function parseMenu(screen: string): TerminalMenu | undefined {
+  const lines = screen.split('\n').slice(-60);
+  let footer = -1;
+  for (let i = lines.length - 1; i >= 0 && footer < 0; i--) if (FOOTER.test(lines[i])) footer = i;
+  if (footer < 0) return undefined;
+  let cursor = -1;
+  for (let i = footer - 1; i >= Math.max(0, footer - 30) && cursor < 0; i--)
+    if (CURSOR.test(lines[i])) cursor = i;
+  if (cursor < 0) return undefined;
+  const [, lead, glyph] = lines[cursor].match(CURSOR)!;
+  const column = lines[cursor].indexOf(glyph, lead.length) + 1;
+  const textColumn = column + lines[cursor].slice(column).search(/\S/);
+  const indentOf = (line: string) => line.search(/\S/);
+  const optionText = (line: string) => {
+    const marked = line.match(CURSOR);
+    if (marked && marked[1].length === column - 1) return marked[3].trim();
+    return indentOf(line) === textColumn ? line.trim() : undefined;
+  };
+  let start = cursor;
+  while (start > 0 && lines[start - 1].trim() && optionText(lines[start - 1]) !== undefined)
+    start--;
+  let end = cursor;
+  while (
+    end + 1 < footer &&
+    lines[end + 1].trim() &&
+    (optionText(lines[end + 1]) !== undefined || indentOf(lines[end + 1]) > textColumn)
+  )
+    end++;
+  const options: string[] = [];
+  let selected = -1;
+  for (let i = start; i <= end; i++) {
+    const text = optionText(lines[i]);
+    if (text === undefined) continue; // a deeper-indented description line under an option
+    if (i === cursor) selected = options.length;
+    options.push(text.slice(0, 200));
+  }
+  if (selected < 0 || options.length < 2 || options.length > 12) return undefined;
+  return { options, selected };
+}
+
+/** Arrow keys from the highlighted option to the chosen one, then Enter. */
+export function menuKeys(menu: TerminalMenu, choice: number) {
+  const step = choice - menu.selected;
+  return [...Array<string>(Math.abs(step)).fill(step > 0 ? 'down' : 'up'), 'enter'];
 }
 
 export function cleanScreen(raw: string) {
@@ -44,8 +100,7 @@ export function cleanScreen(raw: string) {
   return String(redact(capped));
 }
 
-/** Screen text for an eligible session, or undefined when the fallback does not apply. */
-export async function terminalPrompt(runtime: Runtime, id: string) {
+async function readScreen(runtime: Runtime, id: string) {
   const session = runtime.store.session(id);
   if (!terminalPromptEligible(session, runtime.store.interactions(id))) return undefined;
   const client = runtime.clients.get(session.hostId);
@@ -57,5 +112,64 @@ export async function terminalPrompt(runtime: Runtime, id: string) {
     source: 'visible',
     lines: 80,
   });
-  return { text: cleanScreen(String(read?.text ?? '')), readAt: new Date().toISOString() };
+  const text = cleanScreen(String(read?.text ?? ''));
+  return { session, client, text, menu: parseMenu(text) };
+}
+
+/**
+ * Screen text when the session is blocked, or when the screen shows a selection menu (startup
+ * trust prompts leave the session idle). Undefined when there is nothing to answer.
+ */
+export async function terminalPrompt(runtime: Runtime, id: string) {
+  const read = await readScreen(runtime, id);
+  if (!read || (read.session.status !== 'blocked' && !read.menu)) return undefined;
+  return { text: read.text, menu: read.menu, readAt: new Date().toISOString() };
+}
+
+const KEYS = ['up', 'down', 'enter', 'esc'] as const;
+const answering = new Set<string>();
+export class TerminalPromptChanged extends Error {
+  statusCode = 409;
+}
+
+/**
+ * Answer a terminal menu, or press one navigation key. The option is chosen against the menu the
+ * user saw: the screen is read again and must still show the same options and highlight, so a
+ * double tap or a prompt that already moved on never sends keys to whatever replaced it.
+ */
+export async function answerTerminalPrompt(
+  runtime: Runtime,
+  id: string,
+  deviceId: string,
+  body: { choice: number; seen: TerminalMenu } | { key: (typeof KEYS)[number] },
+) {
+  if (answering.has(id)) throw new TerminalPromptChanged('Another answer is being sent.');
+  answering.add(id);
+  try {
+    const read = await readScreen(runtime, id);
+    if (!read || (read.session.status !== 'blocked' && !read.menu))
+      throw new TerminalPromptChanged('The terminal prompt is gone.');
+    let keys: string[];
+    if ('key' in body) {
+      if (!KEYS.includes(body.key)) throw new Error('Key not allowed');
+      keys = [body.key];
+    } else {
+      const { menu } = read;
+      if (
+        !menu ||
+        menu.selected !== body.seen.selected ||
+        menu.options.length !== body.seen.options.length ||
+        menu.options.some((o, i) => o !== body.seen.options[i])
+      )
+        throw new TerminalPromptChanged('The terminal prompt changed. Check it and try again.');
+      if (!Number.isInteger(body.choice) || body.choice < 0 || body.choice >= menu.options.length)
+        throw new Error('Option out of range');
+      keys = menuKeys(menu, body.choice);
+    }
+    await read.client.request('agent.send_keys', { target: read.session.paneId, keys });
+    runtime.store.audit(deviceId, 'session.terminal_prompt.keys', id, { keys });
+    return { sent: keys };
+  } finally {
+    answering.delete(id);
+  }
 }

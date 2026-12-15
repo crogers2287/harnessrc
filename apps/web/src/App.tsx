@@ -1733,12 +1733,17 @@ function Conversation({
             <ChevronRight size={20} />
           </button>
         )}
-        {session.status === 'blocked' &&
-          session.ownership === 'herdr-cli' &&
+        {session.ownership === 'herdr-cli' &&
+          !['ended', 'offline', 'done'].includes(session.status) &&
           pending.length === 0 && (
             <TerminalPrompt
               sessionId={session.id}
+              blocked={session.status === 'blocked'}
               canEscape={canEscape}
+              canAnswer={
+                session.connected &&
+                (session.capabilities.sendMessage || session.capabilities.steerActiveTurn)
+              }
               busy={command.isPending || send.isPending}
               escape={() => command.mutateAsync({ line: '/esc', preserveDraft: true })}
             />
