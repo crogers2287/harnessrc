@@ -23,8 +23,11 @@ class TerminalPromptTest {
     @Test fun openRequestsOtherStatesAndOwnersAreLeftAlone() {
         for (status in listOf("pending", "responding", "answered", "uncertain"))
             assertFalse(status, terminalPromptEligible(session(), listOf(request(status)), now))
-        assertFalse(terminalPromptEligible(session("working"), emptyList(), now))
-        assertFalse(terminalPromptEligible(session("idle"), emptyList(), now))
+        // Live sessions qualify; the gateway decides whether a prompt or menu is on screen.
+        assertTrue(terminalPromptEligible(session("working"), emptyList(), now))
+        assertTrue(terminalPromptEligible(session("idle"), emptyList(), now))
+        for (status in listOf("ended", "offline", "done"))
+            assertFalse(status, terminalPromptEligible(session(status), emptyList(), now))
         assertFalse(terminalPromptEligible(session(ownership = "gateway-native"), emptyList(), now))
         assertFalse(terminalPromptEligible(null, emptyList(), now))
     }
@@ -41,5 +44,20 @@ class TerminalPromptTest {
         assertTrue(capped.length <= TERMINAL_PROMPT_MAX_CHARS)
         assertTrue(capped.startsWith("line "))
         assertTrue(capped.endsWith("line 1999 ${"x".repeat(20)}"))
+    }
+
+    @Test fun menuIsReadAndAnsweredWithWhatWasSeen() {
+        val body = JSONObject().put("text", "trust?")
+            .put("menu", JSONObject().put("options", org.json.JSONArray(listOf("No, exit", "Yes, I trust this folder"))).put("selected", 1))
+        val menu = terminalMenu(body)!!
+        assertEquals(listOf("No, exit", "Yes, I trust this folder"), menu.options)
+        assertEquals(1, menu.selected)
+        val answer = terminalChoiceBody(menu, 0)
+        assertEquals(0, answer.getInt("choice"))
+        assertEquals(1, answer.getJSONObject("seen").getInt("selected"))
+        assertEquals("No, exit", answer.getJSONObject("seen").getJSONArray("options").getString(0))
+        assertNull(terminalMenu(JSONObject().put("text", "plain")))
+        assertNull(terminalMenu(JSONObject().put("menu", JSONObject().put("options", org.json.JSONArray(listOf("Only"))).put("selected", 0))))
+        assertNull(terminalMenu(JSONObject().put("menu", JSONObject().put("options", org.json.JSONArray(listOf("A", "B"))).put("selected", 5))))
     }
 }
