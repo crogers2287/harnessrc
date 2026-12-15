@@ -83,3 +83,27 @@ test('herdr CLI resolves RC_HERDR_BINARY, then ~/.local/bin/herdr, then PATH', a
   writeFileSync(join(home, '.local', 'bin', 'herdr'), '');
   assert.equal(herdrBinary({}, home), join(home, '.local', 'bin', 'herdr'));
 });
+
+test('agent pane keys: opted-in host, admin, exact pane, allow-listed keys, audited',async()=>{
+  const closed=await fixture({startRuntime:false});
+  try{
+    const key=terminalContextKey(terminalContext(closed.session)!);
+    const denied=await closed.gateway.app.inject({method:'POST',url:'/api/sessions/'+closed.session.id+'/agent-pane/keys',headers:closed.headers,payload:{key,keys:['enter']}});
+    assert.notEqual(denied.statusCode,200);
+    assert.equal(closed.mock.keys.length,0);
+  }finally{await closed.close();}
+  const f=await fixture({startRuntime:false,workbenchTerminalHosts:['test']});
+  try{
+    const url='/api/sessions/'+f.session.id+'/agent-pane/keys';
+    const key=terminalContextKey(terminalContext(f.session)!);
+    const sent=await f.gateway.app.inject({method:'POST',url,headers:f.headers,payload:{key,keys:['down','enter']}});
+    assert.equal(sent.statusCode,200,sent.body);
+    assert.deepEqual(f.mock.keys,[['down','enter']]);
+    const audit=f.gateway.store.db.prepare("SELECT count(*) AS n FROM audit WHERE action='workbench.agent_pane.keys'").get() as {n:number};
+    assert.equal(audit.n,1);
+    // Raw text, control chords and stale contexts are refused without sending anything.
+    for(const payload of [{key,keys:['ctrl+c']},{key,keys:['hello']},{key:key+'x',keys:['enter']},{key,keys:[]}])
+      assert.notEqual((await f.gateway.app.inject({method:'POST',url,headers:f.headers,payload})).statusCode,200,JSON.stringify(payload));
+    assert.equal(f.mock.keys.length,1);
+  }finally{await f.close();}
+});

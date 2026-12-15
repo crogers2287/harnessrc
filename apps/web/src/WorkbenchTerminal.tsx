@@ -34,6 +34,8 @@ export function WorkbenchTerminal({ session, hide }: { session: SessionView; hid
   const [desktop, setDesktop] = useState(() => matchMedia(DESKTOP_QUERY).matches);
   // Non-null while the title is being dragged; zone is the drop zone under the pointer.
   const [drag, setDrag] = useState<{ zone: TerminalPlacement | null } | null>(null);
+  // 'shell' is the dedicated human shell; 'agent' mirrors the session's own Herdr pane (read-only).
+  const [view, setView] = useState<'shell' | 'agent'>('shell');
   const dragStart = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const context = terminalContext(session);
   const key = context && terminalContextKey(context);
@@ -156,6 +158,10 @@ export function WorkbenchTerminal({ session, hide }: { session: SessionView; hid
       <header className="wb-termhead">
         <strong onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={cancelDrag}>Terminal · {sessionLabel(session)}</strong>
         <code title={session.cwd}>{session.hostId} · {session.cwd || 'CWD unavailable'}</code><span className="wb-spacer" />
+        {session.paneId && <div className="wb-termview" role="group" aria-label="Terminal view">
+          <button type="button" aria-pressed={view === 'shell'} onClick={() => setView('shell')}>Shell</button>
+          <button type="button" aria-pressed={view === 'agent'} onClick={() => setView('agent')}>Agent pane</button>
+        </div>}
         <button type="button" className="wb-icon" aria-label={state === 'minimized' ? 'Restore terminal' : 'Minimize terminal'}
           onClick={() => commit({ state: state === 'minimized' ? 'normal' : 'minimized' })}><Minus size={15} /></button>
         <button type="button" className="wb-icon" aria-label={state === 'maximized' ? 'Restore terminal size' : 'Maximize terminal'}
@@ -164,7 +170,9 @@ export function WorkbenchTerminal({ session, hide }: { session: SessionView; hid
           onClick={() => commit({ placement: placement === 'right' ? 'bottom' : 'right' })}>{placement === 'right' ? <PanelBottom size={15} /> : <PanelRight size={15} />}</button>}
         <button type="button" className="wb-icon" aria-label="Hide terminal" onClick={hide}><X size={15} /></button>
       </header>
-      {key ? <TerminalConnection key={key} sessionId={session.id} contextKey={key} /> : <p>Native working directory unavailable. No shell was opened.</p>}
+      {!key ? <p>Native working directory unavailable. No shell was opened.</p>
+        : view === 'agent' && session.paneId ? <AgentPaneConnection key={`agent:${key}`} sessionId={session.id} contextKey={key} />
+        : <TerminalConnection key={key} sessionId={session.id} contextKey={key} />}
     </section>
     {pane && createPortal(<>
       <div className="wb-dropzone" data-zone="right" data-active={drag?.zone === 'right' ? 'true' : 'false'} />
@@ -246,4 +254,77 @@ function TerminalConnection({ sessionId, contextKey }: { sessionId: string; cont
     };
   }, [sessionId, contextKey, attempt]);
   return <><div className="workbench-terminal-status" role="status">{state}{state !== 'Connected' && <button type="button" onClick={() => { setState('Connecting…'); setAttempt(n => n + 1); }}>Reconnect</button>}</div><div className="workbench-terminal-screen" ref={el}/></>;
+}
+
+const AGENT_KEYS: { key: string; label: string; name: string }[] = [
+  { key: 'up', label: '↑', name: 'Up arrow' }, { key: 'down', label: '↓', name: 'Down arrow' },
+  { key: 'left', label: '←', name: 'Left arrow' }, { key: 'right', label: '→', name: 'Right arrow' },
+  { key: 'tab', label: 'Tab', name: 'Tab' }, { key: 'esc', label: 'Esc', name: 'Escape' }, { key: 'enter', label: 'Enter', name: 'Enter' },
+];
+/** Live mirror of the agent's own Herdr pane. Observe-only: it never resizes the pane; keys go through an audited POST. */
+function AgentPaneConnection({ sessionId, contextKey }: { sessionId: string; contextKey: string }) {
+  const el = useRef<HTMLDivElement>(null);
+  const [state, setState] = useState('Connecting…');
+  const [attempt, setAttempt] = useState(0);
+  const [sending, setSending] = useState(false);
+  const [result, setResult] = useState('');
+  useLayoutEffect(() => {
+    if (!el.current) return;
+    let stopped = false;
+    let reconnect: ReturnType<typeof setTimeout> | undefined;
+    const terminal = new Terminal({ fontFamily: 'Consolas, Menlo, monospace', fontSize: 13, cursorBlink: false, convertEol: false, disableStdin: true, theme: { background: '#16181c', foreground: '#d7dce3' }, scrollback: 2000 });
+    const fit = new FitAddon();
+    terminal.loadAddon(fit);
+    terminal.open(el.current);
+    terminal.parser.registerOscHandler(52, () => true);
+    try { fit.fit(); } catch { /* hidden */ }
+    let opened = { cols: terminal.cols, rows: terminal.rows };
+    // The observer renders at a fixed size; reconnect when the panel settles at a new one.
+    const observer = new ResizeObserver(() => {
+      try { fit.fit(); } catch { return; }
+      if (terminal.cols === opened.cols && terminal.rows === opened.rows) return;
+      clearTimeout(reconnect);
+      reconnect = setTimeout(() => { if (!stopped) setAttempt(n => n + 1); }, 500);
+    });
+    observer.observe(el.current);
+    const query = new URLSearchParams({ key: contextKey, cols: String(Math.min(300, Math.max(2, terminal.cols))), rows: String(Math.min(120, Math.max(2, terminal.rows))) });
+    opened = { cols: terminal.cols, rows: terminal.rows };
+    const ws = new WebSocket(websocketUrl(`/api/sessions/${encodeURIComponent(sessionId)}/agent-pane/stream?${query}`));
+    ws.onmessage = event => {
+      if (stopped) return;
+      try {
+        const frame = JSON.parse(event.data);
+        if (frame.type === 'ready') setState('Live · read-only');
+        else if (frame.type === 'terminal.frame' && typeof frame.bytes === 'string') {
+          if (frame.full) terminal.reset();
+          terminal.write(Uint8Array.from(atob(frame.bytes), c => c.charCodeAt(0)));
+        }
+      } catch { ws.close(); if (!stopped) setState('Invalid terminal frame'); }
+    };
+    ws.onclose = event => { if (!stopped) setState(event.reason || 'Disconnected'); };
+    ws.onerror = () => { if (!stopped) setState('Agent pane connection failed'); };
+    return () => {
+      stopped = true;
+      clearTimeout(reconnect);
+      observer.disconnect();
+      ws.onmessage = ws.onclose = ws.onerror = null; ws.close();
+      terminal.dispose();
+    };
+  }, [sessionId, contextKey, attempt]);
+  const press = async (key: string) => {
+    if (sending) return;
+    setSending(true); setResult('');
+    try {
+      await api(`/api/sessions/${encodeURIComponent(sessionId)}/agent-pane/keys`, { method: 'POST', body: JSON.stringify({ key: contextKey, keys: [key] }) });
+    } catch (error) { setResult(error instanceof Error ? error.message : 'Could not send the key'); }
+    finally { setSending(false); }
+  };
+  const live = state.startsWith('Live');
+  return <>
+    <div className="workbench-terminal-status" role="status">{state}{!live && state !== 'Connecting…' && <button type="button" onClick={() => { setState('Connecting…'); setAttempt(n => n + 1); }}>Reconnect</button>}{result && <span> · {result}</span>}</div>
+    <div className="workbench-terminal-screen" ref={el} aria-label="Agent pane (read-only)" />
+    <div className="wb-agentkeys" role="group" aria-label="Send keys to the agent">
+      {AGENT_KEYS.map(k => <button key={k.key} type="button" aria-label={k.name} disabled={sending || !live} onClick={() => void press(k.key)}>{k.label}</button>)}
+    </div>
+  </>;
 }

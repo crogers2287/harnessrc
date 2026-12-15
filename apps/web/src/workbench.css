@@ -2741,3 +2741,49 @@ body {
 .wb .terminal-prompt-result.terminal-prompt-error {
   color: var(--wb-red);
 }
+
+/* Terminal view switch (Shell | Agent pane) and the agent pane key bar. */
+.wb .wb-termhead .wb-termview {
+  display: inline-flex;
+  border: 1px solid var(--wb-line);
+  border-radius: 6px;
+  overflow: hidden;
+  flex: 0 0 auto;
+}
+.wb .wb-termhead .wb-termview button {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 11px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.wb .wb-termhead .wb-termview button[aria-pressed='true'] {
+  background: var(--wb-accent, #3b82f6);
+  color: #fff;
+}
+.wb .wb-terminal:has(> .wb-agentkeys) {
+  grid-template-rows: 33px auto minmax(0, 1fr) auto;
+}
+.wb .wb-terminal .wb-agentkeys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 10px 8px;
+  border-top: 1px solid var(--wb-term-line);
+}
+.wb .wb-terminal .wb-agentkeys button {
+  min-width: 40px;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+@media (max-width: 430px) {
+  .wb .wb-termhead .wb-termview button {
+    height: 30px;
+  }
+  .wb .wb-terminal .wb-agentkeys button {
+    min-width: 44px;
+    height: 44px;
+  }
+}

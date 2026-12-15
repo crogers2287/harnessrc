@@ -144,6 +144,7 @@ export class MockHarness {
         },
       };
     if (r.method === 'agent.get') return { type: 'agent_info', agent: this.agent() };
+    if (r.method === 'pane.get' && r.params?.pane_id === this.paneId) return { type: 'pane_info', pane: this.agent() };
     if (r.method === 'pane.process_info')
       return {
         type: 'pane_process_info',

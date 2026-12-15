@@ -203,5 +203,118 @@ export function registerWorkbenchTerminals(app: FastifyInstance, store: Store, r
       } catch { close(1008, 'Terminal unavailable or already controlled'); }
     })();
   });
-  app.addHook('preClose', async () => { for (const release of leases.values()) release(); });
+  // Live, read-only view of the session's own agent pane. `herdr terminal session control` resizes
+  // the pane to the viewer and the size sticks after detach, so this only ever observes; keys go
+  // through the audited POST below (the agent pane never receives raw typed input from here).
+  const observers = new Set<() => void>();
+  const agentPane = async (target: ReturnType<typeof resolve>) => {
+    const { paneId, terminalId } = target.session;
+    if (!paneId || !terminalId) throw fail('Agent pane unknown');
+    const pane = paneSchema.parse((await target.client.request('pane.get', { pane_id: paneId })).pane);
+    if (pane.pane_id !== paneId || pane.terminal_id !== terminalId) throw fail('Agent pane identity changed');
+    return pane;
+  };
+  app.get('/api/sessions/:id/agent-pane/stream', { websocket: true }, (socket, req) => {
+    let child: ChildProcessWithoutNullStreams | undefined;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    let startup: ReturnType<typeof setTimeout> | undefined;
+    let closed = false;
+    let ready = false;
+    let checkInFlight = false;
+    const stop = () => {
+      if (closed) return;
+      closed = true;
+      clearInterval(timer); clearTimeout(startup);
+      observers.delete(release);
+      if (child) { const proc = child; proc.kill(); }
+    };
+    const close = (code = 1011, reason = 'Agent pane view disconnected') => {
+      stop();
+      if (socket.readyState === 1) socket.close(code, reason);
+    };
+    const release = () => close(1001, 'Gateway closing');
+    socket.on('close', stop);
+    socket.on('error', stop);
+    // Nothing typed here reaches the agent.
+    socket.on('message', () => undefined);
+    const refreshAuth = () => {
+      req.device = req.tailnetNode ? auth.tailnetDevice(req.tailnetNode) : auth.authenticate(req.cookies.rc_access);
+    };
+    void (async () => {
+      try {
+        const id = z.object({ id: z.string() }).parse(req.params).id;
+        const query = z.object({ key: z.string().max(16384), cols: z.coerce.number().int().min(2).max(300), rows: z.coerce.number().int().min(2).max(120) }).parse(req.query);
+        refreshAuth();
+        const target = await verify(req, id, query.key);
+        const pane = await agentPane(target);
+        if (closed) return;
+        observers.add(release);
+        child = spawn(herdrBinary(), ['terminal', 'session', 'observe', pane.terminal_id, '--cols', String(query.cols), '--rows', String(query.rows)], {
+          shell: false, env: { ...process.env, HERDR_SOCKET_PATH: target.client.path }, stdio: 'pipe',
+        });
+        child.stdin.on('error', () => close());
+        child.on('error', (error) => {
+          req.log.warn({ err: error }, 'Herdr terminal observer failed to start');
+          close(1011, 'Herdr observer unavailable');
+        });
+        child.on('exit', () => close(1011, 'Herdr observer exited'));
+        child.stderr.resume();
+        child.stdout.setEncoding('utf8');
+        let buffer = '';
+        startup = setTimeout(() => close(1011, 'Agent pane stream did not initialize'), 10000);
+        child.stdout.on('data', (chunk: string) => {
+          if (closed) return;
+          buffer += chunk;
+          if (buffer.length > 8 * 1024 * 1024) return close(1009, 'Terminal frame too large');
+          let newline: number;
+          while ((newline = buffer.indexOf('\n')) !== -1) {
+            const line = buffer.slice(0, newline); buffer = buffer.slice(newline + 1);
+            if (!line.trim()) continue;
+            try {
+              const record = JSON.parse(line);
+              if (record.type === 'terminal.closed') return close();
+              const frame = frameSchema.parse(record);
+              if (socket.bufferedAmount > 4 * 1024 * 1024) return close(1013, 'Terminal output backpressure');
+              if (socket.readyState !== 1) return stop();
+              if (!ready) {
+                ready = true; clearTimeout(startup);
+                socket.send(JSON.stringify({ type: 'ready' }));
+              }
+              socket.send(JSON.stringify(frame));
+            } catch { return close(1011, 'Unsupported Herdr terminal frame'); }
+          }
+        });
+        timer = setInterval(() => {
+          if (closed || checkInFlight) return;
+          checkInFlight = true;
+          void (async () => {
+            try { refreshAuth(); await agentPane(await verify(req, id, query.key)); }
+            catch { close(1008, 'Agent pane authorization or binding changed'); }
+            finally { checkInFlight = false; }
+          })();
+        }, 5000);
+        store.audit(req.device.id, 'workbench.agent_pane.observe', id, { hostId: target.context.hostId, paneId: pane.pane_id });
+      } catch { close(1008, 'Agent pane unavailable'); }
+    })();
+  });
+  const AGENT_KEYS = ['up', 'down', 'left', 'right', 'enter', 'esc', 'tab'] as const;
+  const keyLocks = new Set<string>();
+  app.post('/api/sessions/:id/agent-pane/keys', async req => {
+    const { id } = z.object({ id: z.string() }).parse(req.params);
+    const body = z.object({ key: z.string().max(16384), keys: z.array(z.enum(AGENT_KEYS)).min(1).max(4) }).strict().parse(req.body);
+    if (!auth.allowed(req.device, id, true)) throw fail('Control permission required', 403);
+    if (keyLocks.has(id)) throw fail('Another key is being sent');
+    keyLocks.add(id);
+    try {
+      const target = await verify(req, id, body.key);
+      const pane = await agentPane(target);
+      await target.client.request('agent.send_keys', { target: pane.pane_id, keys: body.keys });
+      store.audit(req.device.id, 'workbench.agent_pane.keys', id, { hostId: target.context.hostId, keys: body.keys });
+      return { sent: body.keys };
+    } finally { keyLocks.delete(id); }
+  });
+  app.addHook('preClose', async () => {
+    for (const release of leases.values()) release();
+    for (const release of observers) release();
+  });
 }
