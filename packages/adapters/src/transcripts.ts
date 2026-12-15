@@ -313,6 +313,21 @@ async function files(root: string, depth = 0): Promise<string[]> {
   }
   return out;
 }
+// Every session lookup used to walk the whole transcript tree (~3k entries) on each poll
+// tick, for hundreds of sessions. Share one walk per root for a few seconds instead.
+const LISTING_TTL_MS = 5000;
+const listings = new Map<string, { at: number; files: Promise<string[]> }>();
+function listTranscripts(root: string): Promise<string[]> {
+  const cached = listings.get(root);
+  if (cached && Date.now() - cached.at < LISTING_TTL_MS) return cached.files;
+  const pending = files(root);
+  listings.set(root, { at: Date.now(), files: pending });
+  pending.catch(() => listings.delete(root));
+  return pending;
+}
+export function clearTranscriptListing() {
+  listings.clear();
+}
 export async function resolveTranscript(session: Session, root: string): Promise<string> {
   const canonicalRoot = await realpath(root);
   let matches: string[];
@@ -320,7 +335,7 @@ export async function resolveTranscript(session: Session, root: string): Promise
   else {
     if (!/^[a-zA-Z0-9_-]{1,160}$/.test(session.nativeSessionId))
       throw new Error('Invalid native session id');
-    matches = (await files(canonicalRoot)).filter((p) =>
+    matches = (await listTranscripts(canonicalRoot)).filter((p) =>
       session.harness === 'codex'
         ? path.basename(p).endsWith(`-${session.nativeSessionId}.jsonl`)
         : session.harness === 'omp'

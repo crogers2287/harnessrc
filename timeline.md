@@ -142,3 +142,10 @@ Request: "add a button that lets us run /compact instantly, basically it will en
 - Cause: Claude steer 3e3ec7bc (session 9a7f3968, 18:36) was claimed by a PreToolUse hook invocation that never acknowledged it (hook killed/turn interrupted), so claude_hook_messages stayed 'claimed', no user.message echo was ever recorded, and the client keeps next-step bubbles until an echo. Confirmed bubbles had no Dismiss.
 - Change: receipt endpoint returns `lost: true` for a steer whose hook row is 'stale' or 'claimed' >2 min with no echo; web and Android flip such bubbles to "This steer may not have reached the agent" with Restore draft / Dismiss (no Retry: steers are never re-delivered). Confirmed bubbles get a Dismiss button (outside the status text) on web and Android.
 - Verified: unit 263/263 incl. new receipt test; delivery-related e2e 21 passed, 2 failed (mobile.spec 520 and 3315, both failing before this change); Android unit/lint/assembleRelease OK, 0.1.50.
+
+## REQ-016 — Phone keeps saying the gateway is down (2026-12-14)
+- Request (Chad): "I keep having trouble accessing from my phone. Keeps telling me the gateway goes down."
+- Cause: fred at load 98–172 on 72 cores (CUG team dotnet builds, OpenClaw crash loop, a disk-wide find); Herdr requests from Relay timed out and Relay marked every Herdr session Disconnected. Relay itself used 1–1.7 cores: a 20 s CPU profile showed ~21% in the transcript-tree walk (`files()` in transcripts.ts) run once per session per poll.
+- Change: `resolveTranscript` shares one transcript listing per root for 5 s (`listTranscripts`).
+- Ops (same day, Chad approved): OpenClaw services disabled; four idle old CUG lead panes closed (v2, v3, v5b, first build). CUG v6 lead + 8 teammates untouched.
+- Verification: typecheck, lint, unit 263/263.
