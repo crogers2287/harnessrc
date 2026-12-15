@@ -149,3 +149,9 @@ Request: "add a button that lets us run /compact instantly, basically it will en
 - Change: `resolveTranscript` shares one transcript listing per root for 5 s (`listTranscripts`).
 - Ops (same day, Chad approved): OpenClaw services disabled; four idle old CUG lead panes closed (v2, v3, v5b, first build). CUG v6 lead + 8 teammates untouched.
 - Verification: typecheck, lint, unit 263/263.
+
+## REQ-017 — Agent board shows the requested model, not the one that ran (2026-12-15)
+- Report (Chad, screenshot): QEngine Live Assist team board labels q4-correction, q4-safety, q4-settlement and dual-stop "codex/gpt-6.3-astra", but the logs show the Qwen4 pool on Randy served them.
+- Cause: Claude Code writes an `api-request` record with the requested model (`codex/gpt-6.3-astra`; the cfr router remaps it via `[[cfr:pool-flash]]`) after each response. The summary let that requested alias overwrite the served model from `assistant.message.model` (`qwen4-35b-a3b-qengine`).
+- Change: `subagent-metadata.ts` uses the request's model only until a response has named the served model. The existing test that expected the alias to win now expects the served model.
+- Verified: subagents/agent-teams/pane-teams tests 8/8, typecheck, lint, prettier. Real session 2a9c0a5b: the 8 Qwen-served teammates now resolve to qwen4-35b-a3b(-qengine); compact and qe-streaming correctly stay gpt-6.3-astra (every response in those transcripts came from astra).

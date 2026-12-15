@@ -211,7 +211,11 @@ test('Claude catalog finds models beyond the prefix and refreshes working, idle,
       'working',
       'a resumed child supersedes its older completion',
     );
-    assert.equal((await entry()).model, 'fred/flash-next');
+    assert.equal(
+      (await entry()).model,
+      'flash-next-strata',
+      'a requested alias never hides the model the router actually served',
+    );
     await writeFile(
       file,
       line({

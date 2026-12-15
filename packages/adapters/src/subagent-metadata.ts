@@ -10,6 +10,8 @@ type Summary = {
   partial: Buffer;
   skipping: boolean;
   model?: string;
+  /** A response named its model; a request's model is then only the alias a router may remap. */
+  served?: boolean;
   status: string;
   at: number;
   ended: Map<string, Lifecycle>;
@@ -179,10 +181,14 @@ export class SubagentMetadata {
     };
     if (harness === 'claude') {
       if (record.type === 'api-request') {
-        summary.model = nativeModel(record.params?.model) ?? summary.model;
+        if (!summary.served) summary.model = nativeModel(record.params?.model) ?? summary.model;
         status('working');
       } else if (record.type === 'assistant' && !record.isMeta) {
-        summary.model = nativeModel(record.message?.model) ?? summary.model;
+        const served = nativeModel(record.message?.model);
+        if (served) {
+          summary.model = served;
+          summary.served = true;
+        }
         status(record.message?.stop_reason === 'end_turn' ? 'idle' : 'working');
         for (const block of Array.isArray(record.message?.content) ? record.message.content : []) {
           if (block?.type !== 'tool_use') continue;
