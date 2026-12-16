@@ -20,6 +20,7 @@ export async function fixture(
     helperConnections?: Config['helperConnections'];
     tailnetLookup?: (ip: string) => Promise<{ id: string; name: string }>;
     workbenchTerminalHosts?: string[];
+    androidDir?: string;
   } = {},
 ) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'relay-'));
@@ -28,6 +29,7 @@ export async function fixture(
   await mock.listen(path.join(dir, 'herdr.sock'), path.join(dir, 'native.sock'));
   const config = configSchema.parse({
     dataDir: dir,
+    androidDir: options.androidDir,
     voice: options.voice,
     helperConnections: options.helperConnections,
     workbenchTerminalHosts: options.workbenchTerminalHosts,

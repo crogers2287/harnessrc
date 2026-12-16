@@ -28,6 +28,8 @@ export const configSchema = z.object({
   zcode: z.array(zcodeHostSchema).default([]),
   piStudio: z.array(piStudioHostSchema).default([]),
   dataDir: z.string().default('.data'),
+  // Operator-published Android release (relay.apk + release.json). Defaults to <dataDir>/android.
+  androidDir: z.string().optional(),
   listen: z.string().default('127.0.0.1'),
   port: z.number().int().min(1).max(65535).default(4080),
   origin: z.string().url().default('http://localhost:4080'),
