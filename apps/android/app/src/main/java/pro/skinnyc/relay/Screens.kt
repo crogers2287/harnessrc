@@ -5,7 +5,6 @@ package pro.skinnyc.relay
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,22 +16,43 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.*
+import androidx.lifecycle.repeatOnLifecycle
 import org.json.JSONArray
 import org.json.JSONObject
+
+val LocalGallery = staticCompositionLocalOf<((key: String, fallback: GalleryImage) -> Unit)?> { null }
+
+@Composable
+fun GalleryHost(vm: RelayModel, events: List<ChatEvent>, content: @Composable () -> Unit) {
+    val images = remember(vm.selected, events) { galleryImages(vm.selected, events) }
+    GalleryImagesHost(vm, images, content)
+}
+
+@Composable
+fun GalleryImagesHost(vm: RelayModel, images: List<GalleryImage>, content: @Composable () -> Unit) {
+    var open by remember { mutableStateOf<Pair<List<GalleryImage>, Int>?>(null) }
+    // One callback for the host's lifetime: new images must not invalidate every reader.
+    val latest by rememberUpdatedState(images)
+    val show = remember<(String, GalleryImage) -> Unit> {
+        { key, fallback ->
+            val current = latest
+            val i = current.indexOfFirst { it.key == key }
+            open = if (i >= 0) current to i else listOf(fallback) to 0
+        }
+    }
+    CompositionLocalProvider(LocalGallery provides show) { content() }
+    open?.let { (list, start) -> GalleryViewer(vm, list, start) { open = null } }
+}
 
 @Composable
 fun Page(title: String, back: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
@@ -54,17 +74,17 @@ fun Page(title: String, back: () -> Unit, content: @Composable ColumnScope.() ->
 }
 
 @Composable
-fun MediaCard(vm: RelayModel, path: String, name: String, description: String, image: Boolean) {
+fun MediaCard(vm: RelayModel, path: String, name: String, description: String, image: Boolean, galleryKey: String? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var expanded by remember { mutableStateOf(false) }
-    var scale by remember { mutableFloatStateOf(1f) }
+    val gallery = LocalGallery.current
+    var single by remember { mutableStateOf<GalleryImage?>(null) }
     var failed by remember { mutableStateOf(false) }
     val saveFile = LocalFileSaver.current
     Column(
         Modifier.fillMaxWidth()
             .padding(vertical = 8.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(4.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
     ) {
         if (mediaType(name) in listOf("video", "audio")) {
@@ -76,7 +96,8 @@ fun MediaCard(vm: RelayModel, path: String, name: String, description: String, i
                 contentDescription = description.ifBlank { name },
                 modifier =
                     Modifier.fillMaxWidth().heightIn(min = 100.dp, max = 340.dp).clickable {
-                        expanded = true
+                        val fallback = GalleryImage(galleryKey ?: path, path, name, description.ifBlank { name })
+                        if (gallery != null) gallery(fallback.key, fallback) else single = fallback
                     },
                 onError = { failed = true },
             )
@@ -100,49 +121,13 @@ fun MediaCard(vm: RelayModel, path: String, name: String, description: String, i
             ActionIcon(Icons.Outlined.Download, "Save $name") { saveFile(path, name) }
         }
     }
-    if (expanded)
-        Dialog(
-            onDismissRequest = {
-                expanded = false
-                scale = 1f
-            },
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-        ) {
-            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                Column(Modifier.safeDrawingPadding()) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        ActionIcon(Icons.Outlined.Close, "Close image") {
-                            expanded = false
-                            scale = 1f
-                        }
-                        ActionIcon(Icons.Outlined.Download, "Download image") { saveFile(path, name) }
-                    }
-                    Box(
-                        Modifier.weight(1f).fillMaxWidth().pointerInput(Unit) {
-                            detectTransformGestures { _, _, zoom, _ ->
-                                scale = (scale * zoom).coerceIn(1f, 5f)
-                            }
-                        },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        AsyncImage(
-                            model = vm.api.base + path,
-                            contentDescription = description,
-                            modifier =
-                                Modifier.fillMaxWidth()
-                                    .graphicsLayer(scaleX = scale, scaleY = scale),
-                        )
-                    }
-                }
-            }
-        }
+    if (single != null) GalleryViewer(vm, listOf(single!!), 0) { single = null }
 }
 
 @Composable
 fun QuestionCard(vm: RelayModel, request: JSONObject) {
     val id = request.str("id")
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(id) { while (true) { delay(1000); now = System.currentTimeMillis() } }
+    val now = rememberClockUntil(listOf(request.str("expiresAt")))
     val active =
         request.str("status") == "pending" &&
             runCatching { Instant.parse(request.str("expiresAt")).toEpochMilli() > now }
@@ -157,7 +142,7 @@ fun QuestionCard(vm: RelayModel, request: JSONObject) {
         vm.operation("/api/interactions/$id/respond", json("response" to value))
     }
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(4.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         color = MaterialTheme.colorScheme.surface,
     ) {
@@ -187,7 +172,7 @@ fun QuestionCard(vm: RelayModel, request: JSONObject) {
                         val label = option.str("label")
                         Row(
                             Modifier.fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(4.dp))
                                 .clickable(enabled = active && !vm.working) {
                                     choices[qid] =
                                         if (dsh && q.optBoolean("multiSelect")) {
@@ -227,7 +212,7 @@ fun QuestionCard(vm: RelayModel, request: JSONObject) {
                         },
                         modifier = Modifier.fillMaxWidth(),
                         enabled = active && !vm.working,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(4.dp),
                     )
                 }
                 Button(
@@ -349,11 +334,15 @@ fun QuestionCard(vm: RelayModel, request: JSONObject) {
 }
 
 @Composable
-fun SessionActions(vm: RelayModel, session: Session, close: () -> Unit) {
+fun SessionActions(vm: RelayModel, session: Session, initial: String = "", close: () -> Unit) {
     var name by remember { mutableStateOf(session.title) }
-    var interrupt by remember { mutableStateOf(false) }
-    var swapping by remember { mutableStateOf(false) }
-    ModalBottomSheet(onDismissRequest = close) {
+    var interrupt by remember { mutableStateOf(initial == "interrupt") }
+    var swapping by remember { mutableStateOf(initial == "swap") }
+    val restart = remember(session.id) { RestartState() }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    // The long-press menu's "Stop current turn" needs only the confirmation, not the sheet.
+    if (initial != "interrupt") ModalBottomSheet(onDismissRequest = close) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp).navigationBarsPadding().imePadding(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -362,6 +351,17 @@ fun SessionActions(vm: RelayModel, session: Session, close: () -> Unit) {
             if (swapping) {
                 ProviderSwapForm(vm, session, close)
             } else {
+            if (session.restartable) {
+                Button(onClick = { scope.launch { if (quickRestart(vm, session, restart)) close() } },
+                    enabled = !restart.busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text(if (restart.busy) "Restarting…" else "Quick restart")
+                }
+                OutlinedButton(onClick = { close(); restartWithSettings(vm, context, session) },
+                    enabled = !restart.busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text("Restart with new settings…")
+                }
+                if (restart.note.isNotBlank()) Text(restart.note, color = MaterialTheme.colorScheme.error)
+            }
             OutlinedButton(onClick = { swapping = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Swap provider") }
             OutlinedTextField(
                 name,
@@ -426,7 +426,7 @@ fun SessionActions(vm: RelayModel, session: Session, close: () -> Unit) {
     }
     if (interrupt)
         AlertDialog(
-            onDismissRequest = { interrupt = false },
+            onDismissRequest = { interrupt = false; if (initial == "interrupt") close() },
             title = { Text("Stop the active turn?") },
             text = {
                 Text("This interrupts the agent's current work. The Herdr session remains open.")
@@ -447,7 +447,7 @@ fun SessionActions(vm: RelayModel, session: Session, close: () -> Unit) {
                     Text("Stop turn")
                 }
             },
-            dismissButton = { TextButton(onClick = { interrupt = false }) { Text("Keep working") } },
+            dismissButton = { TextButton(onClick = { interrupt = false; if (initial == "interrupt") close() }) { Text("Keep working") } },
         )
 }
 
@@ -500,24 +500,6 @@ fun SettingsScreen(vm: RelayModel, back: () -> Unit) {
         }
         Text("Conversation preview", style = MaterialTheme.typography.labelLarge)
         Text("Your agent’s replies use this text size and spacing.", style = MaterialTheme.typography.bodyLarge)
-        Text("Color theme", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        listOf("teal" to "Relay teal", "blue" to "Ocean blue", "violet" to "Soft violet", "amber" to "Warm amber").forEach { (key, label) ->
-            val swatch = when (key) {
-                "blue" -> Color(0xFF1759A6)
-                "violet" -> Color(0xFF6542A6)
-                "amber" -> Color(0xFF8A4F00)
-                else -> Color(0xFF246B60)
-            }
-            OutlinedButton(
-                onClick = { vm.updateAccentTheme(key) },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                border = if (vm.accentTheme == key) androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
-            ) {
-                Box(Modifier.size(18.dp).clip(RoundedCornerShape(50)).background(swatch))
-                Text(label, Modifier.weight(1f).padding(start = 12.dp))
-                if (vm.accentTheme == key) Icon(Icons.Outlined.Check, "Selected")
-            }
-        }
         HorizontalDivider()
         Text("Voice input", style = MaterialTheme.typography.titleMedium)
         Text(
@@ -528,6 +510,15 @@ fun SettingsScreen(vm: RelayModel, back: () -> Unit) {
             "Relay Android ${BuildConfig.VERSION_NAME}",
             style = MaterialTheme.typography.labelMedium,
         )
+        val updateScope = rememberCoroutineScope()
+        val updateContext = LocalContext.current
+        OutlinedButton(
+            onClick = { updateScope.launch { AppUpdater.check(vm, updateContext.applicationContext, manual = true) } },
+            enabled = !AppUpdater.checking,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text(if (AppUpdater.checking) "Checking for updates…" else "Check for updates") }
+        if (AppUpdater.status.isNotBlank())
+            Text(AppUpdater.status, color = if (AppUpdater.failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -702,75 +693,11 @@ fun DetailsScreen(vm: RelayModel, openTasks: () -> Unit = {}, openSubagents: () 
 }
 
 @Composable
-fun ChoiceField(
-    label: String,
-    options: List<JSONObject>,
-    selected: String,
-    onSelect: (String) -> Unit,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    Column {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        OutlinedButton(
-            onClick = { expanded = true },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-            shape = RoundedCornerShape(14.dp),
-        ) {
-            Text(
-                options.find { it.str("id") == selected }?.str("name")
-                    ?: "Choose ${label.lowercase()}",
-                Modifier.weight(1f),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Icon(Icons.Outlined.ExpandMore, null)
-        }
-    }
-    if (expanded)
-        ModalBottomSheet(onDismissRequest = { expanded = false }) {
-            var query by remember { mutableStateOf("") }
-            Text(
-                label,
-                Modifier.padding(horizontal = 24.dp),
-                style = MaterialTheme.typography.titleLarge,
-            )
-            OutlinedTextField(
-                query,
-                { query = it },
-                label = { Text("Search") },
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-            )
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 460.dp).navigationBarsPadding()) {
-                items(
-                    options.filter { (it.str("name") + it.str("id")).contains(query, true) },
-                    key = { it.str("id") },
-                ) { option ->
-                    ListItem(
-                        headlineContent = { Text(option.str("name")) },
-                        supportingContent = {
-                            option.str("description").takeIf { it.isNotBlank() }?.let { Text(it) }
-                        },
-                        trailingContent = {
-                            if (option.str("id") == selected) Icon(Icons.Outlined.Check, null)
-                        },
-                        modifier =
-                            Modifier.clickable(enabled = !option.optBoolean("unavailable")) {
-                                onSelect(option.str("id"))
-                                expanded = false
-                            },
-                    )
-                }
-            }
-        }
-}
-
-@Composable
 fun AgentTasksScreen(vm: RelayModel, openQueue: () -> Unit, openSubagents: () -> Unit, back: () -> Unit) {
-    LaunchedEffect(vm.selected) { while (true) { vm.refreshGoal(); delay(5000) } }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(vm.selected, lifecycle) {
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) { while (true) { vm.refreshGoal(); delay(5000) } }
+    }
     Page("Agent tasks", back) {
         Text("${vm.session?.title.orEmpty()} · ${vm.session?.agent.orEmpty()}", style = MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick = openSubagents, modifier = Modifier.heightIn(min = 48.dp)) { Text("Sub-agent conversations") }
@@ -861,7 +788,7 @@ fun QueueScreen(vm: RelayModel, back: () -> Unit) {
                 Text("No queued tasks yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
             vm.tasks.forEach { task ->
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(4.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
                 ) {
                     Column(
@@ -959,8 +886,11 @@ fun LaunchScreen(vm: RelayModel, showSessions: () -> Unit = {}, back: () -> Unit
     var name by rememberSaveable { mutableStateOf(pendingLaunch.str("name").ifBlank { draft.str("name") }) }
     var prompt by rememberSaveable { mutableStateOf(pendingLaunch.str("prompt").ifBlank { draft.str("prompt") }) }
     var requestId by rememberSaveable {
-        mutableStateOf(pendingLaunch.str("requestId").ifBlank { UUID.randomUUID().toString() })
+        mutableStateOf(pendingLaunch.str("requestId").ifBlank { draft.str("requestId").ifBlank { UUID.randomUUID().toString() } })
     }
+    val resumeHarness = draft.str("resumeHarness")
+    val resumeId = draft.str("resume")
+    var resumeOn by rememberSaveable { mutableStateOf(draft.optBoolean("resumeOn")) }
     var receipt by remember { mutableStateOf<JSONObject?>(null) }
     var uncertain by rememberSaveable {
         mutableStateOf(pendingLaunch.str("requestId").isNotBlank())
@@ -972,11 +902,16 @@ fun LaunchScreen(vm: RelayModel, showSessions: () -> Unit = {}, back: () -> Unit
     LaunchedEffect(Unit) {
         runCatching {
                 profiles = vm.api.api("/api/launch/profiles").rows("profiles")
-                if (profileId.isBlank()) profileId = profiles.firstOrNull()?.str("id") ?: ""
+                // "Restart with new settings" prefers a connected agent of the old harness.
+                if (profileId.isBlank())
+                    profileId = (profiles.find { it.str("harness") == resumeHarness && it.optBoolean("connected") }
+                        ?: profiles.firstOrNull())?.str("id") ?: ""
             }
             .onFailure { error = it.message ?: "Could not load launch profiles" }
     }
     val profile = profiles.find { it.str("id") == profileId }
+    val canResume = resumeId.isNotBlank() && profile?.str("harness") == resumeHarness
+    val resuming = canResume && resumeOn
     LaunchedEffect(receipt?.str("terminalId"), vm.sessions) {
         receipt?.let { r ->
             vm.sessions
@@ -1074,16 +1009,10 @@ fun LaunchScreen(vm: RelayModel, showSessions: () -> Unit = {}, back: () -> Unit
                     "Model",
                     profile.rows("models"),
                     model.ifBlank { profile.str("defaultModel") },
+                    allowCustom = profile.optBoolean("allowCustomModel"),
                 ) {
                     model = it
                 }
-                if (profile.optBoolean("allowCustomModel"))
-                    OutlinedTextField(
-                        model,
-                        { model = it },
-                        label = { Text("Custom model (optional)") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
                 OutlinedTextField(
                     cwd,
                     { cwd = it },
@@ -1122,15 +1051,19 @@ fun LaunchScreen(vm: RelayModel, showSessions: () -> Unit = {}, back: () -> Unit
                     label = { Text("Session name (optional)") },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (canResume) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = resumeOn, onCheckedChange = { resumeOn = it })
+                    Text("Continue the previous conversation")
+                }
                 OutlinedTextField(
                     prompt,
                     { prompt = it },
-                    label = { Text("First instruction") },
+                    label = { Text(if (resuming) "First instruction (optional)" else "First instruction") },
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 3,
                 )
                 Button(
-                    enabled = cwd.startsWith('/') && profile.optBoolean("connected") && !starting && !creating && prompt.isNotBlank() && (permission.isBlank() || permissionConfirmed),
+                    enabled = cwd.startsWith('/') && profile.optBoolean("connected") && !starting && !creating && (resuming || prompt.isNotBlank()) && (permission.isBlank() || permissionConfirmed),
                     onClick = {
                         starting = true
                         error = ""
@@ -1145,6 +1078,7 @@ fun LaunchScreen(vm: RelayModel, showSessions: () -> Unit = {}, back: () -> Unit
                                         "permission" to permission.takeIf { it.isNotBlank() },
                                         "permissionConfirmed" to permissionConfirmed,
                                         "prompt" to prompt,
+                                        "resume" to resumeId.takeIf { resuming },
                                         "agentPreset" to
                                             preset
                                                 .ifBlank { profile.str("defaultAgentPreset") }
@@ -1236,11 +1170,8 @@ fun SubagentsScreen(vm: RelayModel, back: () -> Unit) {
             ActionIcon(Icons.Outlined.ArrowBack, "Back") { if (child.isNotBlank()) child = "" else back() }
             Text(vm.session?.title ?: "Conversations", style = MaterialTheme.typography.titleMedium)
         }
-        AgentConversationNavigation(vm, child, activity, { child = it; activity = false }, { activity = it })
+        AgentConversationNavigation(vm, child, activity, { child = it; activity = false }, { activity = it }, board = if (child.isNotBlank()) ({ child = "" }) else null)
         if (child.isNotBlank()) AgentConversation(vm, child, activity, Modifier.weight(1f))
-        else {
-            Text("Choose a sub-agent above to read its work.", Modifier.padding(20.dp))
-            TextButton(onClick = back) { Text("Return to Main conversation") }
-        }
+        else TeamBoard(vm, open = { child = it; activity = false }, modifier = Modifier.weight(1f))
     }
 }

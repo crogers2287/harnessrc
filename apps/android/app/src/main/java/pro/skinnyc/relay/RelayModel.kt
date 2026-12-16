@@ -10,6 +10,9 @@ import java.io.File
 import java.net.URLEncoder
 import java.util.UUID
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import okhttp3.*
 import org.json.JSONArray
 import org.json.JSONObject
@@ -67,6 +70,23 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
     var lastOpenedAt by mutableStateOf(readLastOpened())
         private set
 
+    /** Sessions opened this run as workspace tabs (web parity); persisted, capped, pruned against the session list. */
+    var openTabs by mutableStateOf(OpenTabs.decode(prefs.getString("openTabs", null)))
+        private set
+
+    /** True when a session has an unsent draft, attachments or an outgoing message (web: protected from cleanup). */
+    fun hasDraft(id: String): Boolean {
+        if (id == selected) return draft.isNotBlank() || attachments.isNotEmpty() || outgoing != null
+        val saved = runCatching { JSONObject(prefs.getString("draft:${api.base}:$id", "{}")!!) }.getOrElse { return true }
+        return saved.optString("text").isNotBlank() || (saved.optJSONArray("attachments")?.length() ?: 0) > 0 || saved.has("outgoing") && !saved.isNull("outgoing")
+    }
+
+    fun updateOpenTabs(ids: List<String>) {
+        if (ids == openTabs) return
+        openTabs = ids
+        prefs.edit().putString("openTabs", OpenTabs.encode(ids)).apply()
+    }
+
     private fun readLastOpened(): Map<String, Long> = runCatching {
         val value = JSONObject(prefs.getString("session-opened", "{}")!!)
         value.keys().asSequence().associateWith { value.optLong(it) }
@@ -113,8 +133,72 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
     var plan by mutableStateOf<JSONObject?>(null)
     var terminalOutput by mutableStateOf("")
         private set
-    var events by mutableStateOf(listOf<ChatEvent>())
-        private set
+    /**
+     * The selected conversation, reduced off the main thread. Frames are parsed on the socket
+     * thread; merging, row building, gallery and active-tool tracking run on one serial
+     * background dispatcher and publish an immutable snapshot per batch.
+     */
+    private val chatState = MutableStateFlow(ChatSnapshot.EMPTY)
+    val chat: StateFlow<ChatSnapshot> = chatState
+    val events: List<ChatEvent>
+        get() = chatState.value.takeIf { it.sessionId == selected }?.events ?: emptyList()
+
+    private sealed interface ChatOp {
+        class Reset(val session: String) : ChatOp
+        class Merge(
+            val session: String,
+            val events: List<ChatEvent>,
+            val preferExisting: Boolean = false,
+            val reply: CompletableDeferred<ChatSnapshot>? = null,
+        ) : ChatOp
+    }
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val chatScope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
+    private val chatOps = Channel<ChatOp>(Channel.UNLIMITED)
+    private val reducer = ConversationReducer()
+
+    init {
+        chatScope.launch {
+            val replies = mutableListOf<CompletableDeferred<ChatSnapshot>>()
+            for (first in chatOps) {
+                var op: ChatOp? = first
+                var echo = false
+                // Drain whatever arrived meanwhile so a token burst publishes once.
+                while (op != null) {
+                    when (op) {
+                        is ChatOp.Reset -> reducer.reset(op.session)
+                        is ChatOp.Merge -> {
+                            if (op.session == reducer.sessionId) {
+                                reducer.merge(op.events, op.preferExisting)
+                                if (op.reply == null && op.events.any { it.kind == "user.message" }) echo = true
+                            }
+                            op.reply?.let(replies::add)
+                        }
+                    }
+                    op = chatOps.tryReceive().getOrNull()
+                }
+                val snapshot = reducer.snapshot()
+                chatState.value = snapshot
+                replies.forEach { it.complete(snapshot) }
+                replies.clear()
+                if (echo) viewModelScope.launch { reconcileOutgoingEcho(snapshot.sessionId) }
+            }
+        }
+    }
+
+    init {
+        resetConversation(selected)
+    }
+
+    private fun resetConversation(id: String) {
+        chatOps.trySend(ChatOp.Reset(id))
+    }
+
+    private suspend fun mergeConversation(id: String, rows: List<ChatEvent>, preferExisting: Boolean = false): ChatSnapshot {
+        val reply = CompletableDeferred<ChatSnapshot>()
+        chatOps.trySend(ChatOp.Merge(id, rows, preferExisting, reply))
+        return reply.await()
+    }
 
     var interactions by mutableStateOf(listOf<JSONObject>())
         private set
@@ -164,6 +248,8 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
     private val uploadSlots = kotlinx.coroutines.sync.Semaphore(2)
     private var socket: WebSocket? = null
     @Volatile private var lastMessage = 0L
+    private var lastEventFrame = 0L
+    private var lastHistoryRead = 0L
     private var foreground = false
     private var retry: Job? = null
     private var refresh: Job? = null
@@ -187,6 +273,10 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
 
     fun start() {
         if (foreground || !configured) { if (!configured) loading = false; return }
+        // A socket kept open through a short background stint missed nothing: no full refresh.
+        closing?.cancel()
+        closing = null
+        val warm = socket != null && connected
         foreground = true
         if (selectionKey == "session") RelayNotifications.visibleSession = selected
         markOpened(selected)
@@ -196,28 +286,46 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
                 delay(3000)
                 // The gateway pushes at least every 10s; prolonged silence means a dead socket.
                 if (socket != null && System.currentTimeMillis() - lastMessage > 25000) socket?.cancel()
-                if (connected && session?.harness == "dsh" && session?.status == "working") detail(selected)
+                // Live terminal output is only shown under a running tool; it is not pushed.
+                if (connected && session?.harness == "dsh" && session?.status == "working" && chat.value.activeTools.isNotEmpty()) detail(selected)
             }
         }
         conversationPoll?.cancel()
         conversationPoll = viewModelScope.launch {
             while (foreground) {
-                delay(10000)
-                loadCurrent()
+                delay(2000)
+                // History reads recover frames a healthy socket may still have dropped, but never
+                // while events are streaming in, and at most every 10s.
+                val now = System.currentTimeMillis()
+                if (now - lastHistoryRead >= 10000 && (!connected || now - lastEventFrame >= 10000)) loadCurrent()
             }
         }
         viewModelScope.launch {
-            refreshSessions()
+            if (!warm) refreshSessions()
             connect()
         }
     }
 
-    fun stop() {
+    private var closing: Job? = null
+
+    /** Leaves the socket open briefly so a quick app switch resumes without a full refresh. */
+    fun stop(immediate: Boolean = false) {
         foreground = false
         terminalPoll?.cancel()
         conversationPoll?.cancel()
         if (selectionKey == "session") RelayNotifications.visibleSession = null
         retry?.cancel()
+        flushDraft()
+        closing?.cancel()
+        closing = null
+        if (immediate || socket == null) closeSocket()
+        else closing = viewModelScope.launch {
+            delay(30000)
+            if (!foreground) closeSocket()
+        }
+    }
+
+    private fun closeSocket() {
         socket?.close(1000, "Background")
         socket = null
         connected = false
@@ -241,12 +349,14 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
 
                     override fun onMessage(ws: WebSocket, text: String) {
                         lastMessage = System.currentTimeMillis()
-                        viewModelScope.launch {
-                            if (socket !== ws) return@launch
-                            runCatching {
-                                val value = JSONObject(text)
-                                if (value.str("type") == "invalidate") {
-                                    sessions = value.rows("sessions").map(::Session)
+                        // Parse on the socket thread; the main thread only routes the result.
+                        val value = runCatching { JSONObject(text) }.getOrNull() ?: return
+                        when (value.str("type")) {
+                            "invalidate" -> {
+                                val updated = runCatching { value.rows("sessions").map(::Session) }.getOrNull() ?: return
+                                viewModelScope.launch {
+                                    if (socket !== ws) return@launch
+                                    sessions = updated
                                     successorSession(sessions, selected)?.let(::choose)
                                     refresh?.cancel()
                                     refresh =
@@ -255,12 +365,14 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
                                             detail(selected)
                                         }
                                 }
-                                if (value.str("type") == "event") {
-                                    val event = ChatEvent(value.obj("event"))
-                                    if (event.data.str("sessionId") == selected) {
-                                        events = mergeEvents(events, listOf(event))
-                                        reconcileOutgoingEcho(selected)
-                                    }
+                            }
+                            "event" -> {
+                                val event = ChatEvent(value.obj("event"))
+                                val session = event.data.str("sessionId")
+                                viewModelScope.launch {
+                                    if (socket !== ws || session != selected) return@launch
+                                    lastEventFrame = System.currentTimeMillis()
+                                    chatOps.trySend(ChatOp.Merge(session, listOf(event)))
                                 }
                             }
                         }
@@ -303,7 +415,10 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
                     sessions
                         .firstOrNull { it.data.str("presence") != "saved" && it.status != "ended" }
                         ?.id ?: sessions.firstOrNull()?.id ?: ""
-            if (selected != previousSelection) markOpened(selected)
+            if (selected != previousSelection) {
+                markOpened(selected)
+                resetConversation(selected)
+            }
             if (draft.isEmpty() && events.isEmpty()) restoreDraft()
             loadCurrent()
             error = ""
@@ -329,7 +444,7 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
         attachments = emptyList()
         outgoing = null
         plan = null
-        events = emptyList()
+        resetConversation(id)
         terminalOutput = ""
         interactions = emptyList()
         tasks = emptyList()
@@ -354,12 +469,23 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
             outgoing = saved.optJSONObject("outgoing")
             if (outgoing != null && outgoing!!.str("state") == "sending")
                 outgoing = JSONObject(outgoing.toString()).put("state", "uncertain")
-            val file = cachedConversation(selected)
-            if (file.exists()) events = JSONArray(file.readText()).objects().map(::ChatEvent)
+        }
+        // The last-seen transcript shows immediately; it never overrides fresher events.
+        val id = selected
+        val file = cachedConversation(id)
+        viewModelScope.launch {
+            val cached =
+                withContext(Dispatchers.IO) {
+                    runCatching { if (file.exists()) JSONArray(file.readText()).objects().map(::ChatEvent) else null }.getOrNull()
+                }
+            if (!cached.isNullOrEmpty() && selected == id) mergeConversation(id, cached, preferExisting = true)
         }
     }
 
     private fun saveDraft(durable: Boolean = false): Boolean {
+        // Any explicit save covers a pending debounced one.
+        draftSave?.cancel()
+        draftSave = null
         if (selected.isBlank()) return false
         val editor =
             prefs
@@ -380,11 +506,27 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
         return true
     }
 
+    private var draftSave: Job? = null
+
+    /** Keystrokes update the draft at once; persisting it is debounced off the typing path. */
     fun edit(text: String) {
         commandNotice = ""
         draftRevision++
         draft = text
-        saveDraft()
+        draftSave?.cancel()
+        draftSave = viewModelScope.launch {
+            delay(400)
+            draftSave = null
+            saveDraft()
+        }
+    }
+
+    private fun flushDraft() {
+        if (draftSave?.isActive == true) {
+            draftSave?.cancel()
+            draftSave = null
+            saveDraft()
+        }
     }
 
     fun removeAttachment(id: String) {
@@ -392,9 +534,12 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
         saveDraft()
     }
 
+    private var cachedRevision = ""
+
     suspend fun loadCurrent(older: Boolean = false) {
         val id = selected
         if (id.isBlank()) return
+        if (!older) lastHistoryRead = System.currentTimeMillis()
         try {
             val before =
                 if (older) events.minOfOrNull { it.sequence } ?: Long.MAX_VALUE
@@ -404,12 +549,17 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
                     .rows("events")
                     .map(::ChatEvent)
             if (selected != id) return
-            events = mergeEvents(events, rows)
+            val merged = mergeConversation(id, rows)
+            if (selected != id) return
             reconcileOutgoingEcho(id)
-            if (older || events.size <= 100) hasOlder = rows.size == 100
-            withContext(Dispatchers.IO) {
-                cachedConversation(id)
-                    .writeText(JSONArray(events.takeLast(200).map { it.data }).toString())
+            if (older || merged.events.size <= 100) hasOlder = rows.size == 100
+            val revision = "$id:${merged.revision}"
+            if (revision != cachedRevision) {
+                val file = cachedConversation(id)
+                withContext(Dispatchers.IO) {
+                    file.writeText(JSONArray(merged.events.takeLast(200).map { it.data }).toString())
+                }
+                cachedRevision = revision
             }
             detail(id)
         } catch (e: Exception) {
@@ -440,7 +590,8 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
             interactions = data.rows("interactions")
             tasks = data.rows("tasks")
             plan = data.optJSONObject("plan")
-            slashCommands = data.rows("commands").map { it.str("name") }.ifEmpty { slashShortcuts }
+            nativeCommands = data.rows("commands").map { it.str("name") }
+            slashCommands = nativeCommands.ifEmpty { slashShortcuts }
             data.optJSONObject("session")?.let { updated ->
                 sessions = sessions.map { if (it.id == id) Session(updated) else it }
             }
@@ -448,6 +599,17 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
                 val key = pending.str("idempotencyKey")
                 val receipt = api.api("/api/sessions/$id/message-receipts/$key")
                 if (
+                    selected == id &&
+                        outgoing?.str("idempotencyKey") == key &&
+                        receipt.optBoolean("lost") &&
+                        !receipt.optBoolean("nativeSeen") &&
+                        !hasNativeEcho(pending, events)
+                ) {
+                    // The hook took this steer but never confirmed it reached the agent.
+                    if (pending.str("state") != "uncertain")
+                        outgoing = JSONObject(pending.toString()).put("state", "uncertain").put("lost", true)
+                    saveDraft()
+                } else if (
                     selected == id &&
                         outgoing?.str("idempotencyKey") == key &&
                         // A confirmed gateway receipt means the harness accepted
@@ -554,6 +716,35 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
 
     var commandNotice by mutableStateOf("")
     var commandAction by mutableStateOf("")
+    /** Commands the gateway reports for the selected session (empty until loaded). */
+    var nativeCommands by mutableStateOf<List<String>>(emptyList())
+    var compacting by mutableStateOf(false)
+    /** Compact now: the gateway stops a running turn, waits for idle, then runs /compact. */
+    fun compactNow() {
+        val s = session ?: return
+        if (compacting || "compact" !in nativeCommands) return
+        val id = s.id
+        val key = "compact:${api.base}:$id"
+        val previous = runCatching { JSONObject(prefs.getString(key, "")!!) }.getOrNull()
+        val payload = previous?.takeIf { it.str("generation") == s.data.str("generation") }
+            ?: json("generation" to s.data.str("generation"), "requestId" to UUID.randomUUID().toString())
+        if (!prefs.edit().putString(key, payload.toString()).commit()) { error = "Could not save the request. Nothing was sent."; return }
+        compacting = true
+        commandNotice = if (s.data.str("status") in setOf("working", "blocked")) "Stopping the turn, then compacting…" else "Compacting…"
+        viewModelScope.launch {
+            try {
+                val result = api.api("/api/sessions/$id/compact-now", "POST", payload)
+                prefs.edit().remove(key).commit()
+                if (selected == id) { notice = result.str("message"); commandNotice = result.str("message") }
+                loadCurrent()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                error = friendly(e); commandNotice = ""
+            } finally {
+                compacting = false
+            }
+        }
+    }
     fun command(line: String, preserveDraft: Boolean = false) {
         val s = session ?: return
         if (sending || working) return
@@ -736,6 +927,14 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
         )
     }
 
+    /** Hide a delivered bubble that is still waiting for its echo; nothing is resent. */
+    fun dismissAccepted(requestId: String) {
+        val pending = outgoing ?: return
+        if (pending.str("state") != "accepted" || pending.str("idempotencyKey") != requestId) return
+        outgoing = null
+        saveDraft()
+    }
+
     fun dismissUncertain(requestId: String) {
         val pending = outgoing ?: return
         if (sending || pending.str("state") != "uncertain" || pending.str("idempotencyKey") != requestId) return
@@ -857,7 +1056,7 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
         validateTailnetIp(ip)
         saveDraft()
         cancelVoice()
-        stop()
+        stop(immediate = true)
         viewModelScope.coroutineContext.cancelChildren()
         api.client.dispatcher.cancelAll()
         val changed = origin != api.base
@@ -887,7 +1086,7 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
         goalError = ""
         goalLoading = false
         slashCommands = slashShortcuts
-        events = emptyList()
+        resetConversation("")
         sessions = emptyList()
         error = ""
         loading = true
@@ -953,8 +1152,9 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
     }
 
     override fun onCleared() {
-        stop()
+        stop(immediate = true)
         cancelVoice()
+        chatScope.cancel()
     }
 
     private fun friendly(e: Exception) =

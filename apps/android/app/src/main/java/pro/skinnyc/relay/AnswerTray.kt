@@ -18,9 +18,24 @@ fun actionableRequest(request: JSONObject, now: Long): Boolean =
 
 @Composable
 fun currentRequests(vm: RelayModel): List<JSONObject> {
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { delay(1000); now = System.currentTimeMillis() } }
+    val now = rememberClockUntil(vm.interactions.map { it.str("expiresAt") })
     return vm.interactions.filter { actionableRequest(it, now) }
+}
+
+/**
+ * The current time, re-read only when one of [deadlines] (ISO instants) passes, instead of a
+ * once-a-second clock that recomposes every card.
+ */
+@Composable
+fun rememberClockUntil(deadlines: List<String>): Long {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val times = remember(deadlines) { deadlines.mapNotNull { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() } }
+    LaunchedEffect(times, now) {
+        val next = times.filter { it > now }.minOrNull() ?: return@LaunchedEffect
+        delay((next - System.currentTimeMillis()).coerceAtLeast(0) + 50)
+        now = System.currentTimeMillis()
+    }
+    return now
 }
 
 @Composable

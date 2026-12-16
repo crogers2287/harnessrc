@@ -85,8 +85,7 @@ fun ProviderSwapForm(vm: RelayModel, session: Session, close: () -> Unit) {
         ChoiceField("Provider", profiles.map { json("id" to it.str("id"), "name" to "${it.str("provider")} · ${it.str("label")}") }, profile?.str("id") ?: "") { profileId = it; model = ""; permission = ""; confirmed = false }
         val models = profile?.rows("models") ?: emptyList()
         val selectedModel = model.ifBlank { profile?.str("defaultModel")?.ifBlank { models.firstOrNull()?.str("id") ?: "" } ?: "" }
-        ChoiceField("Model", models, selectedModel) { model = it; confirmed = false }
-        if (profile?.optBoolean("allowCustomModel") == true) OutlinedTextField(selectedModel, { model = it; confirmed = false }, label = { Text("Model ID") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        ChoiceField("Model", models, selectedModel, allowCustom = profile?.optBoolean("allowCustomModel") == true) { model = it; confirmed = false }
         val permissions = profile?.rows("permissions") ?: emptyList()
         if (permissions.isNotEmpty()) ChoiceField("Permissions after restart", permissions, permission) { permission = it; confirmed = false }
         Text("The current process closes after it is idle. History stays; queued work pauses for review.", style = MaterialTheme.typography.bodySmall)

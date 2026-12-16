@@ -19,15 +19,21 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -41,6 +47,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -49,13 +56,13 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import io.noties.markwon.Markwon
 import io.noties.markwon.ext.strikethrough.StrikethroughPlugin
 import io.noties.markwon.ext.tables.TablePlugin
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.conflate
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -103,6 +110,15 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
     var helperOpen by rememberSaveable { mutableStateOf(false) }
     var conversationAgent by rememberSaveable(vm.selected) { mutableStateOf("") }
     var conversationActivity by rememberSaveable(vm.selected) { mutableStateOf(false) }
+    var palette by rememberSaveable { mutableStateOf(false) }
+    var workbench by rememberSaveable { mutableStateOf(false) }
+    var terminal by rememberSaveable { mutableStateOf(false) }
+    var cleanup by rememberSaveable { mutableStateOf(false) }
+    val wide = LocalConfiguration.current.screenWidthDp >= 840
+    LaunchedEffect(vm.selected) { if (vm.selected.isNotBlank()) vm.updateOpenTabs(OpenTabs.open(vm.openTabs, vm.selected)) }
+    LaunchedEffect(vm.sessions) {
+        if (vm.sessions.isNotEmpty()) vm.updateOpenTabs(OpenTabs.prune(vm.openTabs, vm.sessions.map { it.id }.toSet()))
+    }
     LaunchedEffect(vm.commandAction) {
         if (vm.commandAction == "help") quickShortcuts = true
         else if (vm.commandAction.isNotEmpty()) screen = commandScreen(vm.commandAction)
@@ -120,6 +136,8 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
         }
     }
     var rowActions by remember { mutableStateOf<Session?>(null) }
+    var rowSheetMode by remember { mutableStateOf("") }
+    var rowMenu by remember { mutableStateOf<String?>(null) }
     var confirmShare by remember(shared) { mutableStateOf(shared != null) }
     val context = LocalContext.current
     BackHandler(enabled = screen.isNotEmpty()) { screen = "" }
@@ -137,55 +155,60 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
         modifier = if(helperOpen) Modifier.clearAndSetSemantics { } else Modifier,
         drawerState = drawer,
         drawerContent = {
-            ModalDrawerSheet(modifier = Modifier.widthIn(max = 340.dp).fillMaxHeight()) {
+            ModalDrawerSheet(
+                modifier = Modifier.widthIn(max = 340.dp).fillMaxHeight(),
+                drawerShape = androidx.compose.ui.graphics.RectangleShape,
+                drawerContainerColor = wb.panel,
+            ) {
+                // Web Workbench sidebar: PROJECTS header with +, filter field, filters, grouped sessions.
                 Row(
-                    Modifier.fillMaxWidth().padding(start = 22.dp, top = 12.dp, end = 8.dp),
+                    Modifier.fillMaxWidth().padding(start = 14.dp, top = 6.dp, end = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            "Relay",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            if (vm.connected) "Connected to ${vm.gatewayName}" else "Reconnecting…",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    Text(
+                        "PROJECTS",
+                        Modifier.weight(1f).semantics { contentDescription = "Projects" },
+                        style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.6.sp),
+                        fontWeight = FontWeight.Bold,
+                        color = wb.text,
+                    )
+                    ActionIcon(Icons.Outlined.Add, "New session") {
+                        screen = "new"
+                        scope.launch { drawer.close() }
                     }
                     ActionIcon(Icons.Outlined.Close, "Close sessions") {
                         scope.launch { drawer.close() }
                     }
                 }
-                FilledTonalButton(
-                    onClick = {
-                        screen = "new"
-                        scope.launch { drawer.close() }
-                    },
-                    modifier =
-                        Modifier.fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp)
-                            .heightIn(min = 48.dp),
-                ) {
-                    Icon(Icons.Outlined.Add, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("New session")
-                }
                 var query by rememberSaveable { mutableStateOf("") }
                 var agent by rememberSaveable { mutableStateOf("All") }
                 var showSaved by rememberSaveable { mutableStateOf(false) }
-                OutlinedTextField(
+                var attentionOnly by rememberSaveable { mutableStateOf(false) }
+                var collapsedProjects by rememberSaveable { mutableStateOf("") }
+                val collapsed = collapsedProjects.split('\n').filter { it.isNotEmpty() }.toSet()
+                androidx.compose.foundation.text.BasicTextField(
                     query,
                     { query = it },
-                    placeholder = { Text("Search sessions or folders") },
-                    leadingIcon = { Icon(Icons.Outlined.Search, null) },
                     singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = wb.text),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(wb.blue),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+                        .semantics { contentDescription = "Filter projects or sessions" },
+                    decorationBox = { field ->
+                        Box(
+                            Modifier.fillMaxWidth().heightIn(min = 36.dp)
+                                .background(wb.field, WorkbenchShape)
+                                .border(1.dp, wb.fieldLine, WorkbenchShape)
+                                .padding(horizontal = 9.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (query.isEmpty()) Text("Filter projects or sessions", style = MaterialTheme.typography.bodyMedium, color = wb.subtle)
+                            field()
+                        }
+                    },
                 )
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(listOf("All") + vm.sessions.map { it.agent }.distinct().sorted()) { name
@@ -208,6 +231,7 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
                     vm.sessions
                         .filter { s ->
                             (agent == "All" || s.agent == agent) &&
+                                (!attentionOnly || s.pending > 0 || s.status == "blocked") &&
                                 (showSaved ||
                                     (!s.data.optBoolean("archived") &&
                                         s.status != "ended" &&
@@ -227,109 +251,81 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                    (if (vm.groupByDir) groupByCwd(rows) else listOf("" to rows)).forEach { (cwd, members) ->
+                    (if (vm.groupByDir) projectGroups(rows, vm.lastOpenedAt) else listOf(ProjectGroup("", "", "", "", rows))).forEach { group ->
+                    val isCollapsed = vm.groupByDir && group.key.replace('\n', ' ') in collapsed
+                    val members = if (isCollapsed) emptyList() else group.sessions
                     if (vm.groupByDir)
-                        stickyHeader(key = "dir:$cwd") {
-                            Row(
-                                Modifier.fillMaxWidth()
-                                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    cwd.trimEnd('/').substringAfterLast('/').ifBlank { "No folder" },
-                                    style = MaterialTheme.typography.titleSmall,
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    cwd,
-                                    Modifier.weight(1f),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text("${members.size}", style = MaterialTheme.typography.labelMedium)
-                            }
+                        stickyHeader(key = "dir:${group.key}") {
+                            ProjectHeader(group, isCollapsed, onToggle = {
+                                val k = group.key.replace('\n', ' ')
+                                collapsedProjects = (if (isCollapsed) collapsed - k else collapsed + k).joinToString("\n")
+                            })
                         }
                     items(members, key = { it.id }) { s ->
-                        Column(
+                        val active = s.id == vm.selected
+                        val accentRule = wb.blue
+                        Row(
                             Modifier.fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(
-                                    if (s.id == vm.selected)
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    else MaterialTheme.colorScheme.surface
-                                )
+                                .background(if (active) wb.active else Color.Transparent)
+                                .drawBehind { if (active) drawRect(accentRule, size = androidx.compose.ui.geometry.Size(2.dp.toPx(), size.height)) }
                                 .combinedClickable(
                                     onClick = {
                                         vm.choose(s.id)
                                         screen = ""
                                         scope.launch { drawer.close() }
                                     },
-                                    onLongClick = { rowActions = s },
+                                    onLongClick = { rowMenu = s.id },
                                 )
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .padding(start = if (vm.groupByDir) 30.dp else 14.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row {
+                            StatusDot(dotTone(s))
+                            Column(Modifier.weight(1f).padding(start = 9.dp)) {
                                 Text(
                                     s.title,
-                                    Modifier.weight(1f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    fontWeight = FontWeight.SemiBold,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (active) wb.activeText else wb.text,
                                 )
-                                if (s.pending > 0) Badge { Text("${s.pending}") }
+                                Text(
+                                    listOf(s.data.str("hostId"), s.profile.ifBlank { s.agent }, status(s.status), if (s.queued > 0) "${s.queued} queued" else "")
+                                        .filter { it.isNotBlank() }
+                                        .joinToString(" · "),
+                                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
+                                    color = wb.muted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                // Anchored to the row: a small menu instead of a full-height sheet (REQ-020).
+                                Box { SessionRowMenu(vm, s, rowMenu == s.id, { rowMenu = null }) { mode -> rowSheetMode = mode; rowActions = s } }
                             }
-                            Text(
-                                listOf(s.agent, s.profile, s.data.str("hostId"))
-                                    .filter { it.isNotBlank() }
-                                    .joinToString(" · "),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            Text(
-                                s.cwd,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                sessionRecencyLabel(s, vm.lastOpenedAt),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Row(
-                                Modifier.padding(top = 5.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(status(s.status), style = MaterialTheme.typography.labelSmall)
-                                if (s.queued > 0)
-                                    Text(
-                                        "${s.queued} queued",
-                                        style = MaterialTheme.typography.labelSmall,
-                                    )
-                            }
+                            if (s.pending > 0) Badge(containerColor = wb.accent, contentColor = Color.White) { Text("${s.pending}") }
                         }
                     }
                     }
                 }
-                Row(
-                    Modifier.fillMaxWidth().padding(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(onClick = { helperOpen = true; scope.launch { drawer.close() } }) { Text("Helper") }
-                    TextButton(onClick = { showSaved = !showSaved }) {
-                        Text(if (showSaved) "Hide saved" else "Show saved")
+                // Web sidebar footer: one row per workspace action, with counts.
+                HorizontalDivider(color = wb.line)
+                @Composable
+                fun FooterRow(icon: ImageVector, label: String, count: String = "", onClick: () -> Unit) =
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(onClick = onClick).padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(icon, null, Modifier.size(17.dp), tint = wb.muted)
+                        Text(label, Modifier.weight(1f).padding(start = 10.dp), style = MaterialTheme.typography.bodyMedium, color = wb.text)
+                        if (count.isNotEmpty()) Text(count, style = MaterialTheme.typography.labelSmall, color = wb.muted)
                     }
-                    Spacer(Modifier.weight(1f))
-                    ActionIcon(Icons.Outlined.Settings, "Settings") {
-                        screen = "settings"
-                        scope.launch { drawer.close() }
-                    }
-                }
+                FooterRow(
+                    Icons.Outlined.NotificationsNone,
+                    if (attentionOnly) "Show all sessions" else "Needs attention",
+                    "${vm.sessions.count { it.pending > 0 || it.status == "blocked" }}",
+                ) { attentionOnly = !attentionOnly }
+                FooterRow(Icons.Outlined.Inventory2, "Workspace cleanup") { cleanup = true; scope.launch { drawer.close() } }
+                FooterRow(Icons.Outlined.History, if (showSaved) "Hide saved sessions" else "Show saved sessions") { showSaved = !showSaved }
+                FooterRow(Icons.Outlined.SupportAgent, "Relay helper") { helperOpen = true; scope.launch { drawer.close() } }
+                FooterRow(Icons.Outlined.Settings, "Settings") { screen = "settings"; scope.launch { drawer.close() } }
             }
         },
     ) {
@@ -359,8 +355,9 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
                 "tasks" -> AgentTasksScreen(vm, openQueue = { screen = "queue" }, openSubagents = { screen = "subagents" }) { screen = "" }
                 "queue" -> QueueScreen(vm) { screen = "" }
                 else ->
+                    Row(Modifier.fillMaxSize()) {
                     Column(
-                        Modifier.fillMaxSize()
+                        Modifier.weight(1f).fillMaxHeight()
                             .statusBarsPadding()
                             .navigationBarsPadding()
                             .imePadding()
@@ -369,40 +366,70 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
                             nativeKeyboardVisible ||
                                 WindowInsets.ime.getBottom(LocalDensity.current) > 0
                         if (!keyboard) {
+                            // Web Workbench top bar: sidebar toggle, product name, palette field, terminal, Workbench.
                             Row(
-                                Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+                                Modifier.fillMaxWidth().background(wb.top).height(44.dp).padding(horizontal = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 ActionIcon(Icons.Outlined.Menu, "Open sessions") {
                                     scope.launch { drawer.open() }
                                 }
-                                Column(
-                                    Modifier.weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable { screen = "details" }
-                                        .padding(6.dp)
+                                Text("Relay", style = MaterialTheme.typography.titleSmall, color = wb.text)
+                                Spacer(Modifier.width(10.dp))
+                                Row(
+                                    Modifier.weight(1f).height(30.dp)
+                                        .clip(WorkbenchShape)
+                                        .background(wb.field)
+                                        .border(1.dp, wb.fieldLine, WorkbenchShape)
+                                        .clickable(onClickLabel = "Command palette") { palette = true }
+                                        .semantics { contentDescription = "Command palette" }
+                                        .padding(horizontal = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
+                                    Icon(Icons.Outlined.Search, null, Modifier.size(16.dp), tint = wb.muted)
                                     Text(
-                                        vm.session?.title ?: "Your agents",
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        vm.session?.subtitle ?: "Relay",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        "Find a session or action",
+                                        Modifier.padding(start = 6.dp),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = wb.subtle,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                ActionIcon(Icons.Outlined.Checklist, "Agent tasks") {
-                                    screen = "tasks"
+                                ProviderUsageButton(vm)
+                                ActionIcon(Icons.Outlined.Terminal, "Terminal", enabled = vm.session != null) { terminal = !terminal }
+                                OutlinedButton(
+                                    onClick = { workbench = !workbench },
+                                    enabled = vm.session != null,
+                                    modifier = Modifier.padding(end = 6.dp).height(30.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                ) {
+                                    Icon(Icons.Outlined.Dashboard, null, Modifier.size(16.dp))
+                                    Text("Workbench", Modifier.padding(start = 5.dp), style = MaterialTheme.typography.bodySmall)
                                 }
-                                ActionIcon(Icons.Outlined.ChatBubbleOutline, "Open Relay helper") { helperOpen = true }
-                                ActionIcon(Icons.Outlined.MoreHoriz, "Session details") {
-                                    screen = "details"
+                            }
+                            HorizontalDivider(color = wb.line)
+                        }
+                        // No open-tabs strip above the chat (web REQ-019): the drawer opens sessions.
+                        if (!keyboard) vm.session?.let { current ->
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .clickable(onClickLabel = "Session details") { screen = "details" }
+                                    .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(current.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        listOf(projectName(current), current.data.str("hostId"), current.subtitle).filter { it.isNotBlank() }.joinToString(" / "),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = wb.muted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
+                                Text(status(current.status), style = MaterialTheme.typography.bodySmall, color = wb.muted, modifier = Modifier.padding(horizontal = 6.dp))
+                                ActionIcon(Icons.Outlined.MoreHoriz, "Session details") { screen = "details" }
                             }
                         }
                         if (!vm.connected)
@@ -419,7 +446,7 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
                                 )
                                 TextButton(onClick = vm::reload) { Text("Retry") }
                             }
-                        if (vm.session != null) AgentConversationNavigation(vm, conversationAgent, conversationActivity, { conversationAgent = it; conversationActivity = false }, { conversationActivity = it }, showBar = !keyboard)
+                        if (vm.session != null) AgentConversationNavigation(vm, conversationAgent, conversationActivity, { conversationAgent = it; conversationActivity = false }, { conversationActivity = it }, showBar = !keyboard, board = { screen = "subagents" })
                         if (vm.session == null)
                             Box(
                                 Modifier.weight(1f).fillMaxWidth(),
@@ -442,18 +469,48 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
                         else conversationState.SaveableStateProvider("${vm.selected}:parent:$conversationActivity") { Chat(vm, Modifier.weight(1f), conversationActivity) }
                         if (vm.error.isNotBlank())
                             ErrorNotice(vm.error, onDismiss = { vm.error = "" })
+                        UpdateBanner()
+                        if (terminal && vm.session != null) TerminalPanel(vm, onHide = { terminal = false })
                         if (vm.session != null && conversationAgent.isEmpty()) {
                             AnswerTray(vm) { screen = "questions" }
                             Composer(vm)
                         }
+                        if (!keyboard)
+                            WorkspaceStatusBar(
+                                vm.connected,
+                                vm.session?.data?.str("hostId")?.ifBlank { null } ?: vm.gatewayName,
+                                vm.sessions.count { it.status == "working" },
+                            )
+                    }
+                    if (workbench && wide && vm.session != null) {
+                        VerticalDivider()
+                        WorkbenchPanel(vm, onClose = { workbench = false }, Modifier.width(400.dp).fillMaxHeight().statusBarsPadding().navigationBarsPadding())
+                    }
                     }
             }
         }
     }
+    if (workbench && !wide && vm.session != null) WorkbenchSheet(vm) { workbench = false }
+    if (palette)
+        CommandPalette(
+            vm.sessions,
+            listOf(
+                PaletteAction("New session") { screen = "new" },
+                PaletteAction("Open workbench", enabled = vm.session != null) { workbench = true },
+                PaletteAction("Open terminal", enabled = vm.session != null) { terminal = true },
+                PaletteAction("Agent tasks", enabled = vm.session != null) { screen = "tasks" },
+                PaletteAction("Relay helper") { helperOpen = true },
+                PaletteAction("Clean up workspace") { cleanup = true },
+                PaletteAction("Settings") { screen = "settings" },
+            ),
+            onChooseSession = { id -> vm.choose(id); screen = ""; conversationAgent = "" },
+            onDismiss = { palette = false },
+        )
+    if (cleanup) WorkspaceCleanupDialog(vm) { cleanup = false }
     if (helperOpen) HelperDrawer(vm, openSession = { id -> vm.choose(id); helperOpen = false; screen = "questions" }) { helperOpen = false }
     }
     if (vm.preparingDownload) AlertDialog(onDismissRequest = vm::cancelDownloadPreparation, title = { Text("Preparing download") }, text = { LinearProgressIndicator(Modifier.fillMaxWidth()) }, confirmButton = {}, dismissButton = { TextButton(onClick = vm::cancelDownloadPreparation) { Text("Cancel") } })
-    rowActions?.let { s -> SessionActions(vm, vm.sessions.find { it.id == s.id } ?: s) { rowActions = null } }
+    rowActions?.let { s -> SessionActions(vm, vm.sessions.find { it.id == s.id } ?: s, rowSheetMode) { rowActions = null; rowSheetMode = "" } }
     if (confirmShare && shared != null)
         AlertDialog(
             onDismissRequest = {
@@ -533,14 +590,26 @@ fun ErrorNotice(text: String, onDismiss: () -> Unit) {
 
 @Composable
 fun Chat(vm: RelayModel, modifier: Modifier, activityOnly: Boolean = false) {
-    val rows = remember(vm.events, activityOnly) { conversationRows(vm.events).filter { !activityOnly || isGroupedActivity(it) } }
+    val chat by vm.chat.collectAsStateWithLifecycle()
+    val current = chat.takeIf { it.sessionId == vm.selected } ?: ChatSnapshot.EMPTY
+    GalleryImagesHost(vm, current.gallery) {
+    val rows = remember(current.rows, activityOnly) { if (activityOnly) current.rows.filter { it.grouped } else current.rows }
     val groups = remember(rows, vm.activityDetail, activityOnly) {
-        if (activityOnly) groupConversationActivity(rows) else when (vm.activityDetail) {
-            "responses" -> rows.filterNot { isGroupedActivity(it) }.map { listOf(it) }
-            "everything" -> rows.map { listOf(it) }
-            else -> groupConversationActivity(rows)
-        }
+        (if (activityOnly) groupRows(rows) else when (vm.activityDetail) {
+            "responses" -> rows.filterNot { it.grouped }.map { listOf(it) }
+            "everything" -> groupRows(rows)
+            else -> groupRows(rows)
+        }).map(::RowGroup)
     }
+    val agent = vm.session?.agent ?: "Agent"
+    val env = remember(vm, vm.selected, vm.api.base, agent) { RowEnv(vm, vm.selected, vm.api.base, agent) }
+    val groupedActivity = vm.activityDetail == "grouped"
+    val activeIds = remember(current.activeTools) { current.activeTools.map { it.id }.toSet() }
+    // New rows fade and rise in; rows present when the conversation opened do not.
+    val seen = remember(vm.selected) { SeenRows() }
+    val now = System.currentTimeMillis()
+    val freshKeys = groups.asReversed().asSequence().take(8).filter { seen.fresh(it.first, now) }.map { it.first.id }.toSet()
+    SideEffect { seen.record(rows, now) }
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var follow by rememberSaveable(vm.selected) { mutableStateOf(true) }
@@ -555,17 +624,38 @@ fun Chat(vm: RelayModel, modifier: Modifier, activityOnly: Boolean = false) {
                 }
             }
         }
-    LaunchedEffect(
-        rows.lastOrNull()?.id,
-        rows.lastOrNull()?.text,
-        vm.interactions.map { it.str("id") to it.str("status") },
-        vm.session?.status,
-    ) {
-        if (follow) {
-            delay(60)
-            if (follow && !list.isScrollInProgress && list.layoutInfo.totalItemsCount > 0)
-                list.scrollToItem(list.layoutInfo.totalItemsCount - 1)
+    // Follow-bottom (Pimote's TimelineList approach): any growth of the content (new rows, a
+    // streaming row getting longer, cards appearing or expanding) re-pins the bottom in the next
+    // frame, with no debounce. Only the reader detaches; returning near the bottom re-attaches.
+    val threshold = with(LocalDensity.current) { 64.dp.toPx() }
+    val nearBottom by remember(list) {
+        derivedStateOf {
+            val info = list.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull() ?: return@derivedStateOf true
+            last.index == info.totalItemsCount - 1 && last.offset + last.size <= info.viewportEndOffset + threshold
         }
+    }
+    val latestRows by rememberUpdatedState(rows)
+    val growth by remember(list) {
+        derivedStateOf {
+            val info = list.layoutInfo
+            val tail = info.visibleItemsInfo.lastOrNull()
+            listOf(latestRows.size, latestRows.lastOrNull()?.text?.length ?: 0, info.totalItemsCount, tail?.index ?: -1, tail?.size ?: 0)
+        }
+    }
+    LaunchedEffect(list) {
+        snapshotFlow { growth to follow }.collect { (_, following) ->
+            val count = list.layoutInfo.totalItemsCount
+            if (following && count > 0 && !list.isScrollInProgress) {
+                list.scrollToItem(count - 1)
+                list.scrollBy(1_000_000f) // clamped to the end of the last item
+            }
+        }
+    }
+    LaunchedEffect(list) {
+        // A scroll or fling that settles near the bottom resumes following; a plain tap (for
+        // example to select text) keeps it paused.
+        snapshotFlow { list.isScrollInProgress }.collect { scrolling -> if (!scrolling && nearBottom) follow = true }
     }
     Box(modifier.fillMaxWidth()) {
         LazyColumn(
@@ -583,24 +673,45 @@ fun Chat(vm: RelayModel, modifier: Modifier, activityOnly: Boolean = false) {
         ) {
             if (vm.hasOlder)
                 item("older") { TextButton(onClick = vm::older) { Text("Load earlier messages") } }
-            items(groups, key = { it.first().id }) { group ->
-                if (vm.activityDetail == "grouped" && isGroupedActivity(group.first())) ActivityGroup(vm, group)
-                else Message(vm, group.first())
+            items(
+                groups,
+                key = { it.first.id },
+                contentType = { group ->
+                    val row = group.first
+                    when {
+                        groupedActivity && row.grouped -> "activity-group"
+                        row.grouped -> "activity-run"
+                        row.notice != null -> "notice"
+                        row.activity -> "activity"
+                        row.user -> "user"
+                        else -> "assistant"
+                    }
+                },
+            ) { group ->
+                EnterOnce(group.first.id in freshKeys) {
+                    if (group.first.grouped) {
+                        val active = remember(group, activeIds) { group.rows.filter { it.id in activeIds }.map { it.id }.toSet() }
+                        if (groupedActivity) ActivityGroup(group, env, active) else ActivityRun(group, env, active)
+                    } else Message(group.first, env)
+                }
             }
             items(
                 vm.interactions.filter {
                     it.str("status") in listOf("pending", "responding", "uncertain")
                 },
                 key = { "question:${it.str("id")}" },
+                contentType = { "question" },
             ) {
                 QuestionCard(vm, it)
             }
             vm.outgoing?.let { pending ->
                 item("delivery") {
+                    // The sent message shows at once, before the gateway answers.
+                    EnterOnce(pending.str("state") == "sending") {
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(22.dp, 22.dp, 6.dp, 22.dp),
+                            shape = WorkbenchShape,
                             modifier = Modifier.widthIn(max = 620.dp).fillMaxWidth(0.9f),
                         ) {
                             Text(
@@ -619,16 +730,22 @@ fun Chat(vm: RelayModel, modifier: Modifier, activityOnly: Boolean = false) {
                         Text(
                             when (pending.str("state")) {
                                 "sending" -> "Sending…"
-                                "uncertain" -> "Delivery not confirmed"
+                                "uncertain" ->
+                                    if (pending.optBoolean("lost")) "Steer may not have reached the agent"
+                                    else "Delivery not confirmed"
                                 else -> "Delivered · waiting for agent response"
                             },
                             Modifier.weight(1f).padding(start = 8.dp),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        if (pending.str("state") == "uncertain")
+                        if (pending.str("state") == "uncertain" && !pending.optBoolean("lost"))
                             TextButton(enabled = !vm.sending, onClick = vm::retrySend) {
                                 Text("Retry safely")
+                            }
+                        if (pending.str("state") == "accepted")
+                            TextButton(onClick = { vm.dismissAccepted(pending.str("idempotencyKey")) }) {
+                                Text("Dismiss")
                             }
                         }
                         if (pending.str("state") == "uncertain") {
@@ -643,11 +760,12 @@ fun Chat(vm: RelayModel, modifier: Modifier, activityOnly: Boolean = false) {
                             )
                         }
                     }
+                    }
                 }
             }
             if (vm.session?.busy == true)
                 item("working") {
-                    ActiveToolActivity(vm)
+                    ActiveToolActivity(vm, current.activeTools)
 
                 }
             if (rows.isEmpty())
@@ -680,7 +798,12 @@ fun Chat(vm: RelayModel, modifier: Modifier, activityOnly: Boolean = false) {
                     }
                 }
         }
-        if (list.canScrollForward)
+        androidx.compose.animation.AnimatedVisibility(
+            list.canScrollForward,
+            Modifier.align(Alignment.BottomEnd),
+            enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.scaleIn(initialScale = 0.8f),
+            exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.scaleOut(targetScale = 0.8f),
+        ) {
             SmallFloatingActionButton(
                 onClick = {
                     follow = true
@@ -690,27 +813,31 @@ fun Chat(vm: RelayModel, modifier: Modifier, activityOnly: Boolean = false) {
                         )
                     }
                 },
-                modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
+                modifier = Modifier.padding(12.dp),
                 containerColor = MaterialTheme.colorScheme.surfaceVariant,
             ) {
                 Icon(Icons.Outlined.ArrowDownward, "Latest messages")
             }
+        }
+    }
     }
 }
 
 @Composable
-fun Message(vm: RelayModel, event: ChatEvent) {
-    val user = event.kind == "user.message"
-    val notice = if (user) compactNotice(event.text, event.body.optBoolean("compactSummary")) ?: taskNotice(event.text) else null
+fun Message(row: ChatRow, env: RowEnv) {
+    val vm = env.host
+    val event = row.event
+    val user = row.user
+    val notice = row.notice
     if (notice != null) {
-        var expanded by remember(event.id) { mutableStateOf(false) }
-        Column {
+        var expanded by remember(row.id) { mutableStateOf(false) }
+        Column(Modifier.expandMotion()) {
             TextButton(onClick = { expanded = !expanded }) {
                 Icon(if (expanded) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight, null)
                 Text(notice.title)
             }
             Text(notice.summary, style = MaterialTheme.typography.bodyMedium)
-            MessageTime(event, "Received")
+            MessageTime(row.timestamp, "Received")
             if (expanded)
                 notice.details.forEach { (label, value) ->
                     Text(
@@ -725,71 +852,38 @@ fun Message(vm: RelayModel, event: ChatEvent) {
         }
         return
     }
-    val activity =
-        event.kind.startsWith("tool.") ||
-            event.kind in listOf("diff", "file.change", "reasoning.summary")
-    if (activity) {
-        var expanded by remember(event.id) { mutableStateOf(false) }
-        Column {
-            Row(
-                Modifier.fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable { expanded = !expanded }
-                    .heightIn(min = 48.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    if (expanded) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight,
-                    null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    event.body.str("tool").ifBlank { event.kind.replace('.', ' ') },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (expanded)
-                SelectionContainerCompat {
-                    Text(
-                        event.text.ifBlank { event.body.toString(2) }.take(24000),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            ToolMediaStrip(vm, listOf(event))
-        }
+    if (row.activity) {
+        // Tool, reasoning, diff and file-change rows use the activity cards (ActivityRows.kt).
+        ActivityRun(remember(row) { RowGroup(listOf(row)) }, env, emptySet())
         return
     }
-    val native = conversationFiles(event.kind, event.body)
+    val native = row.native
     val saveFile = LocalFileSaver.current
-    var text = displayText(event.text)
-    Regex("!\\[([^]]*)]\\(<?(/[^\\s<>]+?)>?(?:\\s+\"[^\"]*\")?\\)").findAll(event.text).forEach {
-        if (native.any { file -> file.str("path") == it.groupValues[2] }) text = text.replace(it.value, "")
-    }
+    val text = row.display
     Column(
         Modifier.fillMaxWidth(),
-        horizontalAlignment = if (user) Alignment.End else Alignment.Start,
+        horizontalAlignment = Alignment.Start,
     ) {
         Column(
-            Modifier.widthIn(max = if (user) 620.dp else 820.dp)
+            Modifier.widthIn(max = 820.dp)
                 .then(
-                    if (user)
-                        Modifier.padding(start = 26.dp)
-                            .clip(RoundedCornerShape(22.dp, 22.dp, 6.dp, 22.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(16.dp)
-                    else Modifier
+                    if (user) {
+                        val rule = wb.userRule
+                        Modifier.fillMaxWidth()
+                            .background(wb.user)
+                            .drawBehind { drawRect(rule, size = androidx.compose.ui.geometry.Size(2.dp.toPx(), size.height)) }
+                            .padding(start = 16.dp, end = 14.dp, top = 10.dp, bottom = 10.dp)
+                    } else Modifier
                 )
         ) {
-            if (event.kind == "artifact.created" && event.body.str("openui").isNotBlank()) RichArtifact(vm, event.body.str("openui"), event.id)
-            val parts = if (user) listOf(RichPart("text", text)) else richParts(text)
-            parts.forEachIndexed { partIndex, part ->
-                if (part.kind == "openui") RichArtifact(vm, part.text, "${event.id}:$partIndex", event.kind == "assistant.delta")
+            if (row.kind == "artifact.created" && event.body.str("openui").isNotBlank()) RichArtifact(vm, event.body.str("openui"), row.id)
+            row.parts.forEachIndexed { partIndex, part ->
+                if (part.kind == "openui") RichArtifact(vm, part.text, "${row.id}:$partIndex", row.streaming)
                 else {
-            if (part.text.isNotBlank()) MarkdownText(part.text, vm.api.base) { link ->
+            if (part.text.isNotBlank()) MarkdownText(part.text, env.baseUrl, streaming = row.streaming) { link ->
                 val index = native.indexOfFirst { it.str("path") == link || android.net.Uri.encode(it.str("path"), "/") == link }
                 if (index < 0) false else {
-                    saveFile("/api/sessions/${vm.selected}/media/${event.id}/$index", native[index].str("path").substringAfterLast('/'))
+                    saveFile("/api/sessions/${env.sessionId}/media/${row.id}/$index", native[index].str("path").substringAfterLast('/'))
                     true
                 }
             }
@@ -798,25 +892,22 @@ fun Message(vm: RelayModel, event: ChatEvent) {
             native.forEachIndexed { index, item ->
                 MediaCard(
                     vm,
-                    "/api/sessions/${vm.selected}/media/${event.id}/$index",
+                    "/api/sessions/${env.sessionId}/media/${row.id}/$index",
                     item.str("path").substringAfterLast('/'),
                     item.str("description"),
-                    Regex("\\.(png|jpe?g|webp|gif|avif)$", RegexOption.IGNORE_CASE)
-                        .containsMatchIn(item.str("path")),
+                    imageFile.containsMatchIn(item.str("path")),
+                    galleryKey = "native:${row.id}:$index",
                 )
             }
-            val attached = event.body.optJSONArray("attachments") ?: JSONArray()
-            for (i in 0 until attached.length()) {
-                val value = attached.opt(i)
-                val obj = value as? JSONObject
-                val id = obj?.str("id") ?: value.toString()
-                if (id.matches(Regex("[a-fA-F0-9-]{36}")))
+            val attached = remember(row) { rowAttachments(row) }
+            attached.forEach { (id, obj) ->
                     MediaCard(
                         vm,
-                        "/api/sessions/${vm.selected}/attachments/$id",
+                        "/api/sessions/${env.sessionId}/attachments/$id",
                         obj?.str("name") ?: "Attachment",
                         "",
                         obj?.str("mime")?.startsWith("image/") == true,
+                        galleryKey = "attachment:$id",
                     )
             }
         }
@@ -825,12 +916,12 @@ fun Message(vm: RelayModel, event: ChatEvent) {
             Column(Modifier.weight(1f)) {
                 if (!user)
                     Text(
-                        vm.session?.agent ?: "Agent",
+                        env.agent,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                MessageTime(event, if (user) "Delivered" else "Received")
-                if (user && vm.events.any { it.sequence > event.sequence && it.kind in listOf("assistant.message", "assistant.delta") }) Text("Agent responded", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                MessageTime(row.timestamp, if (user) "Delivered" else "Received")
+                if (user && row.agentResponded) Text("Agent responded", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             ActionIcon(Icons.Outlined.ContentCopy, "Copy message") {
                 (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
@@ -840,44 +931,16 @@ fun Message(vm: RelayModel, event: ChatEvent) {
     }
 }
 
-@Composable
-fun ActivityGroup(vm: RelayModel, events: List<ChatEvent>) {
-    var expanded by rememberSaveable(events.first().id) { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
-                .clickable(role = androidx.compose.ui.semantics.Role.Button) { expanded = !expanded }
-                .heightIn(min = 48.dp)
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                if (expanded) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight,
-                null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                "Agent activity · ${events.size}",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (expanded) Column(Modifier.padding(start = 12.dp)) {
-            events.forEach { event -> key(event.id) { Message(vm, event) } }
-        } else ToolMediaStrip(vm, events)
-    }
-}
-
 /** Images and videos an agent opened, as tappable tiles under its activity. */
 @Composable
-fun ToolMediaStrip(vm: RelayModel, events: List<ChatEvent>) {
-    val items = events.filter { it.kind == "tool.invocation" }
-        .mapNotNull { e -> conversationFiles(e.kind, e.body).firstOrNull()?.let { e to it.str("path") } }
-        .takeLast(12)
+fun ToolMediaStrip(env: RowEnv, events: List<ChatRow>) {
+    val items = remember(events) {
+        events.filter { it.kind == "tool.invocation" }
+            .mapNotNull { e -> conversationFiles(e.kind, e.event.body).firstOrNull()?.let { e to it.str("path") } }
+            .takeLast(12)
+    }
     if (items.isEmpty()) return
-    var open by remember { mutableStateOf<Pair<ChatEvent, String>?>(null) }
+    val gallery = LocalGallery.current
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -886,14 +949,17 @@ fun ToolMediaStrip(vm: RelayModel, events: List<ChatEvent>) {
             val name = path.substringAfterLast('/')
             Box(
                 Modifier.size(112.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(4.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable(onClickLabel = "Open $name") { open = event to path },
+                    .clickable(onClickLabel = "Open $name") {
+                        val key = "native:${event.id}:0"
+                        gallery?.invoke(key, GalleryImage(key, "/api/sessions/${env.sessionId}/media/${event.id}/0", name, name))
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 if (mediaType(path) == "image")
                     AsyncImage(
-                        model = vm.api.base + "/api/sessions/${vm.selected}/media/${event.id}/0",
+                        model = env.baseUrl + "/api/sessions/${env.sessionId}/media/${event.id}/0",
                         contentDescription = name,
                         contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
@@ -902,18 +968,38 @@ fun ToolMediaStrip(vm: RelayModel, events: List<ChatEvent>) {
             }
         }
     }
-    open?.let { (event, path) ->
-        Dialog(onDismissRequest = { open = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Box(Modifier.fillMaxWidth().padding(12.dp)) {
-                MediaCard(vm, "/api/sessions/${vm.selected}/media/${event.id}/0", path.substringAfterLast('/'), "", mediaType(path) == "image")
-            }
-        }
+}
+
+private val imageFile = Regex("\\.(png|jpe?g|webp|gif|avif)$", RegexOption.IGNORE_CASE)
+private val attachmentId = Regex("[a-fA-F0-9-]{36}")
+
+private fun rowAttachments(row: ChatRow): List<Pair<String, JSONObject?>> {
+    val attached = row.event.body.optJSONArray("attachments") ?: return emptyList()
+    return (0 until attached.length()).mapNotNull { i ->
+        val value = attached.opt(i)
+        val obj = value as? JSONObject
+        val id = obj?.str("id") ?: value.toString()
+        if (id.matches(attachmentId)) id to obj else null
     }
 }
 
+/**
+ * What a conversation row needs from its surroundings, as plain data. [host] is only handed to
+ * media leaf widgets (playback, artifact actions, viewer); rows never read model state from it.
+ */
+@Immutable
+class RowEnv(val host: RelayModel, val sessionId: String, val baseUrl: String, val agent: String)
+
+/** Adjacent activity rows; equal when they hold the same row instances, so unchanged groups skip. */
+@Immutable
+data class RowGroup(val rows: List<ChatRow>) {
+    val first get() = rows.first()
+}
+
 @Composable
-fun MessageTime(event: ChatEvent, direction: String) {
-    messageTimestamp(event.data.str("timestamp"))?.let { time ->
+fun MessageTime(timestamp: String, direction: String) {
+    val formatted = remember(timestamp) { messageTimestamp(timestamp) }
+    formatted?.let { time ->
         Text(
             "$direction · $time",
             modifier = Modifier.padding(vertical = 4.dp),
@@ -928,28 +1014,91 @@ fun SelectionContainerCompat(content: @Composable () -> Unit) {
     androidx.compose.foundation.text.selection.SelectionContainer(content = content)
 }
 
-@Composable
-fun MarkdownText(text: String, baseUrl: String = RelayApi.DEFAULT_ENDPOINT, onNativeLink: (String) -> Boolean = { false }) {
-    val context = LocalContext.current
-    val nativeLink by rememberUpdatedState(onNativeLink)
-    val renderer =
-        remember(context, baseUrl) {
-            Markwon.builder(context)
-                .usePlugin(
-                    object : io.noties.markwon.AbstractMarkwonPlugin() {
-                        override fun configureConfiguration(
-                            builder: io.noties.markwon.MarkwonConfiguration.Builder
-                        ) {
-                            builder.linkResolver { view, link ->
-                                if (!nativeLink(link)) openChatLink(view.context, baseUrl, link)
-                            }
+/** One Markwon for the whole app; links dispatch through the view that was tapped. */
+object RelayMarkdown {
+    @Volatile private var instance: Markwon? = null
+
+    fun get(context: Context): Markwon =
+        instance ?: synchronized(this) {
+            instance ?: build(context.applicationContext).also { instance = it }
+        }
+
+    private fun build(context: Context): Markwon =
+        Markwon.builder(context)
+            .usePlugin(
+                object : io.noties.markwon.AbstractMarkwonPlugin() {
+                    override fun configureConfiguration(
+                        builder: io.noties.markwon.MarkwonConfiguration.Builder
+                    ) {
+                        builder.linkResolver { view, link ->
+                            val markdown = view as? SelectableMarkdownView
+                            if (markdown == null) openChatLink(view.context, RelayApi.DEFAULT_ENDPOINT, link)
+                            else if (!markdown.nativeLink(link)) openChatLink(view.context, markdown.linkBase, link)
                         }
                     }
-                )
-                .usePlugin(TablePlugin.create(context))
-                .usePlugin(StrikethroughPlugin.create())
-                .build()
+                }
+            )
+            .usePlugin(TablePlugin.create(context))
+            .usePlugin(StrikethroughPlugin.create())
+            .build()
+}
+
+/**
+ * Markdown in a native TextView. A [streaming] reply is split into top-level blocks: closed blocks
+ * are set once and never re-parsed, and only the trailing open block re-renders, off the main
+ * thread and at most every 50 ms.
+ */
+@Composable
+fun MarkdownText(
+    text: String,
+    baseUrl: String = RelayApi.DEFAULT_ENDPOINT,
+    streaming: Boolean = false,
+    onNativeLink: (String) -> Boolean = { false },
+) {
+    if (!streaming) {
+        MarkdownBlock(text, baseUrl, onNativeLink)
+        return
+    }
+    val blocks = remember(text) { splitMarkdownBlocks(text) }
+    val tail = blocks.lastOrNull().orEmpty()
+    val context = LocalContext.current
+    val latestTail by rememberUpdatedState(tail)
+    var rendered by remember { mutableStateOf<Pair<String, android.text.Spanned>?>(null) }
+    LaunchedEffect(context) {
+        val markwon = RelayMarkdown.get(context)
+        snapshotFlow { latestTail }
+            .conflate()
+            .collect { value ->
+                if (value.isNotEmpty() && value != rendered?.first)
+                    rendered = value to withContext(Dispatchers.Default) { markwon.toMarkdown(value) }
+                delay(50)
+            }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        blocks.forEachIndexed { index, block ->
+            key(index) {
+                if (index < blocks.lastIndex) MarkdownBlock(block, baseUrl, onNativeLink)
+                else {
+                    // The last parsed tail is shown while it is still a prefix of the live tail;
+                    // a block that just opened renders directly once.
+                    val ready = rendered?.takeIf { block.startsWith(it.first) }
+                    MarkdownBlock(ready?.first ?: block, baseUrl, onNativeLink, ready?.second)
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun MarkdownBlock(
+    text: String,
+    baseUrl: String,
+    onNativeLink: (String) -> Boolean,
+    parsed: android.text.Spanned? = null,
+) {
+    val context = LocalContext.current
+    val nativeLink by rememberUpdatedState(onNativeLink)
+    val renderer = remember(context) { RelayMarkdown.get(context) }
     val color = MaterialTheme.colorScheme.onSurface.toArgb()
     val scaledTextPx = with(LocalDensity.current) { 17.sp.toPx() }
     AndroidView(
@@ -962,10 +1111,12 @@ fun MarkdownText(text: String, baseUrl: String = RelayApi.DEFAULT_ENDPOINT, onNa
         },
         modifier = Modifier.fillMaxWidth(),
         update = { view ->
-            view.setTextColor(color)
-            view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, scaledTextPx)
+            view.linkBase = baseUrl
+            view.nativeLink = { link -> nativeLink(link) }
+            if (view.currentTextColor != color) view.setTextColor(color)
+            if (view.textSize != scaledTextPx) view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, scaledTextPx)
             if (view.tag != text) {
-                renderer.setMarkdown(view, text)
+                if (parsed != null) renderer.setParsedMarkdown(view, parsed) else renderer.setMarkdown(view, text)
                 view.tag = text
             }
         },
@@ -1003,6 +1154,7 @@ fun Composer(vm: RelayModel) {
     val canAttach = vm.session?.can("attachFiles") == true
     val canEscape = vm.session?.let { it.data.optBoolean("connected") && (it.can("sendEscape") || it.can("interruptTurn")) && (it.can("sendMessage") || it.can("steerActiveTurn")) } == true
     val showStop = canEscape && vm.session?.busy == true && vm.draft.isBlank() && vm.attachments.isEmpty()
+    TerminalPromptCard(vm, canEscape)
     var cameraUri by remember { mutableStateOf<Uri?>(null) }
     val camera =
         rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
@@ -1050,12 +1202,16 @@ fun Composer(vm: RelayModel) {
             live.tick()
         }
     }
+    val status = rememberComposerStatus(vm)
+    Column(Modifier.fillMaxWidth()) {
+    status?.let { ComposerContextRow(vm, it) }
     Surface(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-        shape = RoundedCornerShape(26.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
+        Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 6.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = wb.user,
+        border = androidx.compose.foundation.BorderStroke(1.dp, wb.composerLine),
     ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
             if (vm.attachments.isNotEmpty())
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(vm.attachments, key = { it.str("id") }) { file ->
@@ -1149,8 +1305,8 @@ fun Composer(vm: RelayModel) {
             }
             NativeComposer(
                 vm.draft,
-                MaterialTheme.colorScheme.onSurface,
-                MaterialTheme.colorScheme.onSurfaceVariant,
+                wb.text,
+                wb.subtle,
                 vm::edit,
                 { uri, lease -> vm.addUri(uri, lease) },
                 Modifier.fillMaxWidth().heightIn(min = 48.dp, max = 164.dp),
@@ -1232,34 +1388,35 @@ fun Composer(vm: RelayModel) {
                         )
                     }
                 }
-                Box(Modifier.weight(1f)) {
-                    TextButton(onClick = { modeMenu = true }, enabled = modes.isNotEmpty()) {
-                        Text(
+                // One row that never wraps: the pills shrink and ellipsize (web REQ-023).
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    status?.let { ComposerModelPills(vm, it) }
+                    Spacer(Modifier.width(4.dp))
+                    Box(Modifier.weight(1f, fill = false)) {
+                        ComposerPill(
                             when (mode) {
-                                "steer" -> "Steer"
+                                "steer" -> "Steer turn"
                                 "queue" -> "Queue"
                                 else -> "Send"
-                            }
-                        )
-                        Icon(Icons.Outlined.ExpandMore, null, Modifier.size(18.dp))
-                    }
-                    DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
-                        modes.forEach { value ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        when (value) {
-                                            "steer" -> "Steer active turn"
-                                            "queue" -> "Queue for later"
-                                            else -> "Send message"
-                                        }
-                                    )
-                                },
-                                onClick = {
+                            },
+                            "Delivery mode",
+                            enabled = modes.isNotEmpty(),
+                        ) { modeMenu = true }
+                        DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
+                            modes.forEach { value ->
+                                ChoiceMenuItem(
+                                    when (value) {
+                                        "steer" -> "Steer active turn"
+                                        "queue" -> "Queue for later"
+                                        else -> "Send message"
+                                    },
+                                    "",
+                                    value == mode,
+                                ) {
                                     chosenMode = value
                                     modeMenu = false
-                                },
-                            )
+                                }
+                            }
                         }
                     }
                 }
@@ -1278,8 +1435,19 @@ fun Composer(vm: RelayModel) {
                             startDictation()
                         else permission.launch(Manifest.permission.RECORD_AUDIO)
                     }
+                // A springy press and a settle when the button becomes ready (Pimote's send motion).
+                val sendPress = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                val pressed by sendPress.collectIsPressedAsState()
+                val ready = vm.draft.isNotBlank() || vm.attachments.isNotEmpty() || showStop
+                val reduced = rememberReducedMotion()
+                val sendScale by androidx.compose.animation.core.animateFloatAsState(
+                    when { reduced -> 1f; pressed -> 0.9f; ready -> 1f; else -> 0.94f },
+                    androidx.compose.animation.core.spring(dampingRatio = 0.45f, stiffness = androidx.compose.animation.core.Spring.StiffnessMedium),
+                    label = "send",
+                )
                 FilledIconButton(
                     onClick = { if (showStop) vm.command("/esc", preserveDraft = true) else vm.send(mode) },
+                    interactionSource = sendPress,
                     enabled =
                         if (showStop) !vm.working && !vm.sending else
                         (mode in modes || (isSlashCommand(vm.draft) && vm.session?.can("sendMessage") == true)) &&
@@ -1290,19 +1458,21 @@ fun Composer(vm: RelayModel) {
                             vm.uploading == 0 &&
                             (vm.draft.isNotBlank() || vm.attachments.isNotEmpty()) &&
                             vm.outgoing?.str("state") != "uncertain",
-                    modifier = Modifier.size(48.dp),
+                    // 34dp round icon button; Material keeps the 48dp touch target around it.
+                    modifier = Modifier.padding(start = 4.dp).size(34.dp).graphicsLayer { scaleX = sendScale; scaleY = sendScale },
+                    shape = CircleShape,
                 ) {
                     if (vm.sending)
-                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                     else
                         Icon(
-                            if (showStop) Icons.Outlined.Stop else Icons.Outlined.ArrowUpward,
+                            if (showStop) Icons.Filled.Stop else Icons.Outlined.ArrowUpward,
                             if (showStop) "Stop turn" else "${mode.replaceFirstChar { it.uppercase() }} instruction",
+                            Modifier.size(if (showStop) 16.dp else 20.dp),
                         )
                 }
             }
 
-            ComposerStatus(vm)
             if (vm.commandNotice.isNotBlank()) Text(vm.commandNotice, Modifier.padding(horizontal = 6.dp, vertical = 6.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (vm.voiceOriginal.isNotBlank()) {
                 var showOriginal by remember(vm.voiceOriginal) { mutableStateOf(false) }
@@ -1335,5 +1505,6 @@ fun Composer(vm: RelayModel) {
                     style = MaterialTheme.typography.labelSmall,
                 )
         }
+    }
     }
 }

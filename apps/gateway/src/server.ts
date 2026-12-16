@@ -309,19 +309,35 @@ export async function createGateway(
   app.get('/api/connection', async () => ({ tailnetEndpoint: config.tailnet?.endpoint ?? null }));
   app.get('/health', async () => ({ ok: true }));
   // APKs are operator-published artifacts, never arbitrary client-supplied paths.
-  const androidApk = path.join(config.dataDir, 'android', 'relay.apk');
+  const androidDir = config.androidDir ?? path.join(config.dataDir, 'android');
+  const androidApk = path.join(androidDir, 'relay.apk');
+  const androidRelease = () =>
+    z
+      .object({
+        version: z.string(),
+        versionCode: z.number().int().positive().optional(),
+        sha256: z.string().regex(/^[a-f0-9]{64}$/),
+      })
+      .parse(JSON.parse(readFileSync(path.join(androidDir, 'release.json'), 'utf8')));
+  const androidUrl = () => `${config.tailnet?.endpoint ?? config.origin}/api/android/apk`;
   app.get('/api/android', async () => {
     if (!existsSync(androidApk)) return { available: false };
-    const manifest = z
-      .object({ version: z.string(), sha256: z.string().regex(/^[a-f0-9]{64}$/) })
-      .parse(
-        JSON.parse(readFileSync(path.join(config.dataDir, 'android', 'release.json'), 'utf8')),
-      );
+    const { version, sha256 } = androidRelease();
+    return { available: true, version, sha256, size: statSync(androidApk).size, url: androidUrl() };
+  });
+  // In-app updater: only releases that carry a versionCode can be offered as updates.
+  app.get('/api/android/latest', async (_req, reply) => {
+    if (!existsSync(androidApk))
+      return reply.code(404).send({ error: 'Android package not published' });
+    const release = androidRelease();
+    if (!release.versionCode)
+      return reply.code(404).send({ error: 'Published Android package has no versionCode' });
     return {
-      available: true,
-      ...manifest,
+      versionCode: release.versionCode,
+      versionName: release.version,
+      sha256: release.sha256,
       size: statSync(androidApk).size,
-      url: `${config.tailnet?.endpoint ?? config.origin}/api/android/apk`,
+      url: androidUrl(),
     };
   });
   app.get('/api/android/apk', async (_req, reply) => {
@@ -330,6 +346,7 @@ export async function createGateway(
     return reply
       .type('application/vnd.android.package-archive')
       .header('Content-Disposition', 'attachment; filename="Relay.apk"')
+      .header('Cache-Control', 'no-store')
       .header('Content-Length', statSync(androidApk).size)
       .send(createReadStream(androidApk));
   });

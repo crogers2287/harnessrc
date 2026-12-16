@@ -124,6 +124,7 @@ class NativeChatTest {
                                 } else json("profiles" to org.json.JSONArray().put(json("id" to "my-cfr", "label" to "My proxy", "provider" to "CFR proxy", "connected" to true, "defaultModel" to "model-a", "models" to org.json.JSONArray().put(json("id" to "model-a", "name" to "Model A")).put(json("id" to "model-b", "name" to "Model B")))), "current" to (helperCurrent ?: JSONObject.NULL), "attention" to json("enabled" to true, "waitingMinutes" to 5, "items" to org.json.JSONArray())).toString()
                             }
                             path == "/api/sessions/helper-session" -> json("session" to JSONObject(session).put("id", "helper-session").put("sessionName", "Relay helper").put("status", "idle"), "interactions" to org.json.JSONArray(), "tasks" to org.json.JSONArray()).toString()
+                            path.startsWith("/api/provider-usage") -> """{"providers":[{"id":"claude","name":"Claude","ok":true,"plan":"Max","windows":[{"label":"5-hour","usedPercent":42,"resetsAt":"2099-01-01T00:00:00Z"},{"label":"Weekly","usedPercent":91}],"fetchedAt":"2026-12-15T12:00:00Z"},{"id":"deepseek","name":"DeepSeek","ok":true,"balances":[{"label":"Balance","value":"$12.40"}],"fetchedAt":"2026-12-15T12:00:00Z"},{"id":"zai","name":"Z.AI","ok":false,"error":"Sign in again.","fetchedAt":"2026-12-15T12:00:00Z"}]}"""
                             path == "/api/launch/profiles" -> """{"profiles":[{"id":"test","label":"Claude","connected":true,"projectHome":"/home/test","models":[],"permissions":[{"id":"plan","name":"Plan","description":"Plan before changes."}]}]}"""
                             path.startsWith("/api/launch/saved-launch") -> """{"requestId":"saved-launch","status":"uncertain","diagnostic":"Startup was not confirmed."}"""
                             path == "/api/launch/folders" -> """{"path":"/home/test/Phone project"}"""
@@ -183,6 +184,27 @@ class NativeChatTest {
         server.shutdown()
     }
 
+
+    @Test
+    fun parityUsageMenuAndComposerPickersRenderAnchored() {
+        fun shot(name: String) = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot().let { bitmap ->
+            File(ctx.getExternalFilesDir(null), name).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }; bitmap.recycle()
+        }
+        compose.onNodeWithContentDescription("Quick model settings").assertExists()
+        shot("parity-composer.png")
+        compose.onNodeWithContentDescription("Account usage").performClick()
+        compose.waitUntil(10000) { compose.onAllNodesWithText("Max", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Sign in again.", substring = true).assertExists()
+        compose.onNodeWithText("Could not read usage").assertDoesNotExist()
+        assertTrue(requests.any { it.path?.startsWith("/api/provider-usage") == true && it.path?.contains("refresh=1") == true })
+        compose.waitForIdle(); Thread.sleep(500)
+        shot("parity-usage.png")
+        androidx.test.espresso.Espresso.pressBack()
+        compose.onNodeWithContentDescription("Quick model settings").performClick()
+        compose.waitUntil(10000) { compose.onAllNodesWithText("Astra", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle(); Thread.sleep(500)
+        shot("parity-model-menu.png")
+    }
 
     @Test
     fun goalsShowNativeCountersAndPauseResumeWithoutLosingDraft() {

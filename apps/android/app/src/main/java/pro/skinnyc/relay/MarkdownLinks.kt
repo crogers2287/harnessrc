@@ -13,6 +13,9 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** Keep native long-press selection while allowing short taps on Markdown links. */
 class SelectableMarkdownView(context: Context) : AppCompatTextView(context) {
+    /** Gateway origin relative links resolve against, and the row's native-file link handler. */
+    var linkBase: String = RelayApi.DEFAULT_ENDPOINT
+    var nativeLink: (String) -> Boolean = { false }
     private var pressedLink: ClickableSpan? = null
     private var startX = 0f
     private var startY = 0f
@@ -90,4 +93,34 @@ fun openChatLink(context: Context, base: String, destination: String) {
         Toast.makeText(context, "No browser is available to open this link.", Toast.LENGTH_LONG)
             .show()
     }
+}
+
+/**
+ * Splits Markdown into top-level blocks at blank lines outside fenced code, so a streaming reply
+ * only re-renders its trailing, still-open block (Pimote's approach).
+ */
+fun splitMarkdownBlocks(markdown: String): List<String> {
+    if (markdown.isEmpty()) return emptyList()
+    val blocks = ArrayList<String>()
+    val current = ArrayList<String>()
+    var fence = ""
+    for (line in markdown.split('\n')) {
+        val trimmed = line.trimStart()
+        val marker = if (trimmed.startsWith("```")) "```" else if (trimmed.startsWith("~~~")) "~~~" else null
+        if (marker != null) {
+            if (fence.isEmpty()) fence = marker else if (trimmed.startsWith(fence)) fence = ""
+            current.add(line)
+            continue
+        }
+        if (fence.isEmpty() && line.isBlank()) {
+            if (current.isNotEmpty()) {
+                blocks.add(current.joinToString("\n"))
+                current.clear()
+            }
+            continue
+        }
+        current.add(line)
+    }
+    if (current.isNotEmpty()) blocks.add(current.joinToString("\n"))
+    return blocks
 }

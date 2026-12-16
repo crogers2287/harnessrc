@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fixture } from './helpers.ts';
@@ -79,6 +80,64 @@ test('browser download links redirect to private authentication without exposing
         })
       ).statusCode,
       401,
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test('Android updater manifest requires auth and a versionCode, and reads a configured directory', async () => {
+  const androidDir = mkdtempSync(path.join(os.tmpdir(), 'relay-android-'));
+  const f = await fixture({ startRuntime: false, androidDir });
+  try {
+    const { app } = f.gateway;
+    assert.equal((await app.inject('/api/android/latest')).statusCode, 401);
+    assert.equal(
+      (await app.inject({ url: '/api/android/latest', headers: f.headers })).statusCode,
+      404,
+    );
+    const bytes = Buffer.from('apk-update-fixture');
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    writeFileSync(path.join(androidDir, 'relay.apk'), bytes);
+    // A legacy manifest without versionCode is downloadable but never offered as an update.
+    writeFileSync(path.join(androidDir, 'release.json'), JSON.stringify({ version: '0.1.0', sha256 }));
+    assert.equal(
+      (await app.inject({ url: '/api/android/latest', headers: f.headers })).statusCode,
+      404,
+    );
+    assert.equal((await app.inject({ url: '/api/android', headers: f.headers })).json().available, true);
+    writeFileSync(
+      path.join(androidDir, 'release.json'),
+      JSON.stringify({ version: '0.2.0', versionCode: 44, sha256 }),
+    );
+    const latest = await app.inject({ url: '/api/android/latest', headers: f.headers });
+    assert.equal(latest.statusCode, 200);
+    assert.deepEqual(latest.json(), {
+      versionCode: 44,
+      versionName: '0.2.0',
+      sha256,
+      size: bytes.length,
+      url: 'http://localhost:4080/api/android/apk',
+    });
+    const download = await app.inject({ url: '/api/android/apk', headers: f.headers });
+    assert.equal(download.statusCode, 200);
+    assert.equal(download.body, 'apk-update-fixture');
+    assert.equal(download.headers['cache-control'], 'no-store');
+    // The default <dataDir>/android is not consulted once androidDir is configured.
+    mkdirSync(path.join(f.dir, 'android'));
+    writeFileSync(path.join(f.dir, 'android', 'relay.apk'), 'other');
+    assert.equal(
+      (await app.inject({ url: '/api/android/apk', headers: f.headers })).body,
+      'apk-update-fixture',
+    );
+    // Malformed manifests fail without leaking anything.
+    writeFileSync(
+      path.join(androidDir, 'release.json'),
+      JSON.stringify({ version: '0.2.0', versionCode: -1, sha256 }),
+    );
+    assert.notEqual(
+      (await app.inject({ url: '/api/android/latest', headers: f.headers })).statusCode,
+      200,
     );
   } finally {
     await f.close();
