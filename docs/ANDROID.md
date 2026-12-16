@@ -417,6 +417,8 @@ chat; the stable APK download is unchanged.
 
 ### 0.1.52: web parity (REQ-020..025) and in-app updates (REQ-026)
 
+- 0.1.53: no open-tabs strip above the chat (web REQ-019); the drawer opens sessions.
+
 - Session rows: long-press opens a small anchored menu (quick restart, restart with new settings, switch provider, rename, pin, hide, stop turn) instead of a full-height sheet. Swap, rename and stop open the larger form only when chosen.
 - Quick restart posts `/api/sessions/:id/relaunch` with a request ID that is reused after an uncertain delivery. Restart with new settings opens New session with the old folder, name and harness; Claude/Codex sessions with a native UUID offer "Continue the previous conversation", making the first instruction optional, and send `resume` only when that box is ticked.
 - Composer: one non-wrapping row; model, thinking and delivery chips shrink and ellipsize; a 34dp round Send/Stop; 14dp composer corners and 6dp general radius. Context usage, permissions and mode sit in the row above, as on the web. The one-tap **Compact** pill (from 0.1.48) sits at the end of that row.

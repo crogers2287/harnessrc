@@ -410,21 +410,7 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
                             }
                             HorizontalDivider(color = wb.line)
                         }
-                        if (!keyboard && vm.openTabs.isNotEmpty())
-                            OpenSessionTabs(
-                                vm.sessions,
-                                vm.openTabs,
-                                vm.selected,
-                                onSelect = { id -> vm.choose(id); conversationAgent = "" },
-                                onClose = { id ->
-                                    val (ids, next) = OpenTabs.close(vm.openTabs, id, vm.selected)
-                                    vm.updateOpenTabs(ids)
-                                    when {
-                                        next == null -> scope.launch { drawer.open() }
-                                        next != vm.selected -> { vm.choose(next); conversationAgent = "" }
-                                    }
-                                },
-                            )
+                        // No open-tabs strip above the chat (web REQ-019): the drawer opens sessions.
                         if (!keyboard) vm.session?.let { current ->
                             Row(
                                 Modifier.fillMaxWidth()
