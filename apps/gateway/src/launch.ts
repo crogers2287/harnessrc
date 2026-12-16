@@ -1,4 +1,6 @@
 import { startHarness, harnessReady, HarnessStartupBlocked } from './start-harness.ts';
+/** A launch check with a fixed, non-secret message that is safe to show and log. */
+class LaunchCheck extends Error {}
 import { launchPermissionSchema } from './launch-permissions.ts';
 import { acceptClaudeResumeTrust } from './claude-resume-trust.ts';
 import { acceptClaudeAccountSwitch, reportClaudeCopy } from './claude-account-switch.ts';
@@ -68,11 +70,7 @@ export const launchRequestSchema = z
     /** Restart of a saved session: start without a first instruction. */
     restart: z.literal(true).optional(),
   })
-  .strict()
-  .refine((v) => v.prompt || v.resume || v.restart, {
-    message: 'Write a first instruction',
-    path: ['prompt'],
-  });
+  .strict();
 export type LaunchRequest = z.infer<typeof launchRequestSchema>;
 export type LaunchReceipt = {
   requestId: string;
@@ -496,10 +494,12 @@ export class Launcher {
       agentPreset: selectedPreset,
       permission: input.permission,
     });
+    let step = 'prepare';
     try {
       const selectedModel = input.model || p.defaultModel;
       if (p.harness === 'zcode') {
-        if (!zcode) throw new Error('Zcode host unavailable');
+        step = 'native';
+        if (!zcode) throw new LaunchCheck('Zcode host unavailable');
         const nativeId = `sess_relay_${input.requestId.replaceAll('-', '')}`;
         const created = await zcode.native.call(
           'session/create',
@@ -520,7 +520,7 @@ export class Launcher {
               m.ref.modelId === selectedModel &&
               !m.disabledReason,
           );
-          if (!option) throw new Error('Selected model is unavailable for this Z.ai account');
+          if (!option) throw new LaunchCheck('Selected model is unavailable for this Z.ai account');
           const level = option.reasoning?.defaultLevel;
           await zcode.native.call('session/setModel', {
             sessionId: nativeId,
@@ -537,13 +537,14 @@ export class Launcher {
           `launch:${input.requestId}:send`,
         );
         if (result.accepted !== true || result.sessionId !== nativeId)
-          throw new Error('Zcode did not confirm the first message');
+          throw new LaunchCheck('Zcode did not confirm the first message');
         receipt.status = 'started';
         save();
         return receipt;
       }
       if (p.harness === 'dsh') {
-        if (!dsh) throw new Error('DSH host unavailable');
+        step = 'native';
+        if (!dsh) throw new LaunchCheck('DSH host unavailable');
         const nativeId = `session-${input.requestId}`;
         await dsh.native.call('session/create', {
           request: {
@@ -566,20 +567,21 @@ export class Launcher {
             submittedAttachments: [],
           });
           if ((result as any).result?.kind !== 'success')
-            throw new Error('Permission selection failed');
+            throw new LaunchCheck('Permission selection failed');
           const rows = (await dsh.native.list()) as any;
           if (
             rows.items?.find((r: any) => r.sessionId === nativeId)?.projections?.values?.permissions
               ?.currentValue !== input.permission
           )
-            throw new Error('Permission selection was not confirmed');
+            throw new LaunchCheck('Permission selection was not confirmed');
         }
         await dsh.native.prompt(nativeId, input.requestId, input.prompt, 'queue');
         receipt.status = 'started';
         save();
         return receipt;
       }
-      if (!client) throw new Error('Herdr host unavailable');
+      if (!client) throw new LaunchCheck('Herdr host unavailable');
+      step = 'thread';
       const socket = this.codexSockets.get(p.hostId);
       if (p.harness === 'codex' && socket) {
         // Allocate a NEW native thread only. Its first and only interactive CLI is
@@ -597,7 +599,7 @@ export class Launcher {
               ...(permission?.approvalPolicy ? { approvalPolicy: permission.approvalPolicy } : {}),
             });
             if (result.thread?.id !== input.resume)
-              throw new Error('Native resume identity was not confirmed');
+              throw new LaunchCheck('Native resume identity was not confirmed');
             receipt.nativeSessionId = input.resume;
             save();
           } finally {
@@ -627,6 +629,7 @@ export class Launcher {
             native.close();
           }
       }
+      step = 'pane';
       const tab = await client.request(
         'tab.create',
         { workspace_id: p.workspaceId, cwd: resolved, label: input.name, focus: false, env },
@@ -637,6 +640,7 @@ export class Launcher {
       save();
       // New tabs can still be initializing their shell. Herdr's explicit busy rejection
       // guarantees no input was sent; only this definite rejection is safe to retry.
+      step = 'start';
       for (let attempt = 0; ; attempt++) {
         try {
           await startHarness(client, p.provider, {
@@ -671,13 +675,15 @@ export class Launcher {
             throw error;
           await new Promise((resolve) => setTimeout(resolve, 500));
           const { pane } = await client.request('pane.get', { pane_id: receipt.paneId });
-          if (pane?.terminal_id !== receipt.terminalId) throw new Error('Launch pane changed');
+          if (pane?.terminal_id !== receipt.terminalId)
+            throw new LaunchCheck('Launch pane changed');
         }
       }
       const target = `relay-${input.requestId.replaceAll('-', '').slice(0, 24)}`;
       let acceptedTrust = false;
       let acceptedCopy = false;
       let copiedTo: string | undefined;
+      step = 'ready';
       // The socket start result acknowledges process launch; CLI readiness is a later event.
       for (let attempt = 0; ; attempt++) {
         const { agent } = await client.request('agent.get', { target: receipt.paneId });
@@ -686,7 +692,7 @@ export class Launcher {
           agent.name !== target ||
           (agent.agent && agent.agent !== p.harness)
         )
-          throw new Error('New session owner changed');
+          throw new LaunchCheck('New session owner changed');
         if (!acceptedTrust && p.harness === 'claude')
           acceptedTrust = await acceptClaudeResumeTrust(
             client,
@@ -716,17 +722,18 @@ export class Launcher {
         }
         const expected = copiedTo ?? receipt.nativeSessionId ?? input.resume;
         if (acceptedCopy && !copiedTo) {
-          if (attempt >= 100) throw new Error('Claude account copy not confirmed');
+          if (attempt >= 100) throw new LaunchCheck('Claude account copy not confirmed');
         } else if (agent.agent === p.harness && (await harnessReady(client, agent))) {
           if (acceptedTrust && !agent.agent_session) {
-            if (attempt >= 100) throw new Error('Claude startup identity not confirmed');
+            if (attempt >= 100) throw new LaunchCheck('Claude startup identity not confirmed');
           } else if (expected && agent.agent_session?.value !== expected) {
-            if (attempt >= 100) throw new Error('Native launch identity not confirmed');
+            if (attempt >= 100) throw new LaunchCheck('Native launch identity not confirmed');
           } else break;
         }
-        if (attempt >= 100) throw new Error('Agent did not become ready');
+        if (attempt >= 100) throw new LaunchCheck('Agent did not become ready');
         await new Promise((resolve) => setTimeout(resolve, 200));
       }
+      step = 'permissions';
       if (receipt.nativeSessionId && socket && permission?.sandbox) {
         // Attaching the CLI can restore its local defaults over thread/start settings.
         // Apply the chosen policy only after the verified owner is ready, then read it back.
@@ -756,11 +763,12 @@ export class Launcher {
             state.sandbox?.type !== sandboxTypes[permission.sandbox] ||
             (permission.approvalPolicy && state.approvalPolicy !== permission.approvalPolicy)
           )
-            throw new Error('Launch permissions were not confirmed');
+            throw new LaunchCheck('Launch permissions were not confirmed');
         } finally {
           native.close();
         }
       }
+      step = 'first message';
       if (receipt.nativeSessionId && socket) {
         const { agent } = await client.request('agent.get', { target: receipt.paneId });
         if (
@@ -768,7 +776,7 @@ export class Launcher {
           agent.name !== target ||
           agent.agent_session?.value !== receipt.nativeSessionId
         )
-          throw new Error('Native launch owner changed before first instruction');
+          throw new LaunchCheck('Native launch owner changed before first instruction');
         const native = new CodexDaemon(socket);
         try {
           const state = await native.request('thread/resume', {
@@ -780,14 +788,14 @@ export class Launcher {
             (selectedModel && state.model !== selectedModel) ||
             state.modelProvider !== (p.codexProvider ?? 'openai')
           )
-            throw new Error('Native launch provider/model was not confirmed');
+            throw new LaunchCheck('Native launch provider/model was not confirmed');
           if (input.prompt) {
             const result = await native.request('turn/start', {
               threadId: receipt.nativeSessionId,
               clientUserMessageId: input.requestId,
               input: [{ type: 'text', text: input.prompt }],
             });
-            if (!result.turn?.id) throw new Error('Native first turn was not confirmed');
+            if (!result.turn?.id) throw new LaunchCheck('Native first turn was not confirmed');
           }
         } finally {
           native.close();
@@ -801,10 +809,19 @@ export class Launcher {
     } catch (error) {
       // Native errors can contain command environments. Return a fixed, non-secret diagnostic.
       receipt.status = 'uncertain';
+      const detail =
+        error instanceof LaunchCheck
+          ? error.message
+          : error instanceof HerdrError
+            ? `Herdr ${error.code}`
+            : error instanceof Error
+              ? error.name
+              : 'error';
+      console.error(`launch ${input.requestId} stopped at ${step}: ${detail}`);
       receipt.diagnostic =
         error instanceof HarnessStartupBlocked
           ? error.message
-          : 'Startup was not confirmed. Check the session list before starting another session.';
+          : `Startup was not confirmed (${step}: ${detail}). Check the session list before starting another session.`;
     }
     save();
     return receipt;

@@ -10,8 +10,20 @@ import { HerdrClient } from '@harnessrc/herdr';
 import {
   Launcher,
   launchProfileSchema,
+  launchRequestSchema,
   HARNESS_THREAD_DEFAULTS,
 } from '../../../apps/gateway/src/launch.ts';
+
+test('a new session may start without a first message', () => {
+  const parsed = launchRequestSchema.parse({
+    requestId: randomUUID(),
+    profileId: 'codex',
+    cwd: '/tmp',
+    name: 'Empty start',
+    prompt: '   ',
+  });
+  assert.equal(parsed.prompt, '');
+});
 
 test('opted-in project aliases list external symlink folders and preserve home navigation', async () => {
   const base = await mkdtemp(path.join(tmpdir(), 'launch-alias-'));
