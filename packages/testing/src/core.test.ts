@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { writeFile, mkdir, appendFile, symlink } from 'node:fs/promises';
+import { writeFile, mkdir, appendFile, symlink, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { Store } from '@harnessrc/storage';
 import { redact, capabilities } from '@harnessrc/protocol';
@@ -560,4 +560,44 @@ test('Codex send_message_to_user updates show in chat, not only activity', () =>
   assert.equal(call('send_message_to_user', '{"message":"Done."}')[0].kind, 'assistant.message');
   assert.equal(call('send_message_to_user_async', 'not json')[0].kind, 'tool.invocation');
   assert.equal(call('exec', '{"cmd":"ls"}')[0].kind, 'tool.invocation');
+});
+test('Agampo (pi) transcripts resolve by <timestamp>_<id>.jsonl and read Pi message records', async () => {
+  const f = await fixture({ startRuntime: false });
+  try {
+    const id = randomUUID();
+    const s = {
+      ...f.session,
+      harness: 'pi',
+      nativeSessionKind: 'id' as const,
+      nativeSessionId: id,
+    };
+    const file = path.join(f.dir, '--home-project--', `2026-12-16T05-00-00-000Z_${id}.jsonl`);
+    await mkdir(path.dirname(file));
+    await writeFile(
+      file,
+      [
+        { type: 'session', id },
+        { type: 'message', id: 'u1', message: { role: 'user', content: 'hi agampo' } },
+        {
+          type: 'message',
+          id: 'a1',
+          parentId: 'u1',
+          message: { role: 'assistant', content: [{ type: 'text', text: 'hello' }] },
+        },
+      ]
+        .map((r) => JSON.stringify(r))
+        .join('\n') + '\n',
+    );
+    assert.equal(await resolveTranscript(s, f.dir), await realpath(file));
+    const events = await new JsonlAdapter(f.dir, 'pi').read(s);
+    assert.deepEqual(
+      events.map((e) => [e.kind, e.data.text]),
+      [
+        ['user.message', 'hi agampo'],
+        ['assistant.message', 'hello'],
+      ],
+    );
+  } finally {
+    await f.close();
+  }
 });

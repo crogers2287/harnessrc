@@ -153,7 +153,7 @@ export function SessionActions({
         prompt: '',
         // Keep the old harness selected even when its conversation cannot be resumed.
         resumeHarness: s.harness,
-        ...(['claude', 'codex'].includes(s.harness) &&
+        ...(['claude', 'codex', 'pi'].includes(s.harness) &&
         /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s.nativeSessionId)
           ? { resume: s.nativeSessionId, resumeOn: true }
           : {}),

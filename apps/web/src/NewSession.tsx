@@ -51,7 +51,7 @@ type Draft = {
 const labels: Record<string, string> = {
   claude: 'Claude Code',
   codex: 'Codex',
-  pi: 'Pi',
+  pi: 'Agampo',
   omp: 'OMP',
   opencode: 'OpenCode',
   hermes: 'Hermes',

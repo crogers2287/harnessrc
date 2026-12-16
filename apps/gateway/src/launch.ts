@@ -459,8 +459,8 @@ export class Launcher {
     if (!input.prompt && ['zcode', 'dsh'].includes(p.harness))
       throw new Error('Write a first instruction for this harness');
     if (input.resume) {
-      if (!['claude', 'codex'].includes(p.harness) || !client)
-        throw new Error('Only Claude Code and Codex conversations can be resumed');
+      if (!['claude', 'codex', 'pi'].includes(p.harness) || !client)
+        throw new Error('Only Claude Code, Codex and Agampo conversations can be resumed');
       // Never start a second owner for a conversation that is still open in a pane.
       if ((await client.snapshot()).agents.some((a) => a.agent_session?.value === input.resume))
         throw new Error('This conversation is already open in another pane');
@@ -654,11 +654,13 @@ export class Launcher {
               ...(!receipt.nativeSessionId && input.resume
                 ? p.harness === 'claude'
                   ? ['--resume', input.resume]
-                  : ['resume', input.resume]
+                  : p.harness === 'pi'
+                    ? ['--session', input.resume]
+                    : ['resume', input.resume]
                 : []),
               ...(receipt.nativeSessionId ? [] : p.args),
               ...(!receipt.nativeSessionId && !input.resume && instructions
-                ? p.harness === 'claude'
+                ? p.harness === 'claude' || p.harness === 'pi'
                   ? ['--append-system-prompt', instructions]
                   : ['-c', `developer_instructions=${JSON.stringify(instructions)}`]
                 : []),

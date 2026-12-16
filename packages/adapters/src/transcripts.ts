@@ -338,7 +338,7 @@ export async function resolveTranscript(session: Session, root: string): Promise
     matches = (await listTranscripts(canonicalRoot)).filter((p) =>
       session.harness === 'codex'
         ? path.basename(p).endsWith(`-${session.nativeSessionId}.jsonl`)
-        : session.harness === 'omp'
+        : session.harness === 'omp' || session.harness === 'pi'
           ? path.basename(p).endsWith(`_${session.nativeSessionId}.jsonl`)
           : path.basename(p) === `${session.nativeSessionId}.jsonl`,
     );
@@ -366,7 +366,7 @@ export class JsonlAdapter implements Adapter {
   }
   constructor(
     private root: string,
-    private harness: 'claude' | 'codex' | 'omp',
+    private harness: 'claude' | 'codex' | 'omp' | 'pi',
   ) {}
   async read(session: Session): Promise<SourceEvent[]> {
     let file = this.cursors.get(session.id)?.file;

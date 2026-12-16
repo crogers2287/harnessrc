@@ -305,10 +305,10 @@ export class Runtime extends EventEmitter {
         } else if (a.agent_session) {
           adapter = this.adapters.get(s.id);
           if (!adapter) {
-            if (['claude', 'codex', 'omp'].includes(s.harness))
+            if (['claude', 'codex', 'omp', 'pi'].includes(s.harness))
               adapter = new JsonlAdapter(
-                this.config.transcripts[s.harness as 'claude' | 'codex' | 'omp'],
-                s.harness as 'claude' | 'codex' | 'omp',
+                this.config.transcripts[s.harness as 'claude' | 'codex' | 'omp' | 'pi'],
+                s.harness as 'claude' | 'codex' | 'omp' | 'pi',
               );
             if (s.harness === 'hermes') adapter = new HermesAdapter(this.config.transcripts.hermes);
             if (s.harness === 'opencode' && this.config.opencode[hostId]) {
@@ -319,7 +319,7 @@ export class Runtime extends EventEmitter {
               );
             }
           }
-          if (adapter && s.processIdentity && ['claude', 'codex', 'omp'].includes(s.harness)) {
+          if (adapter && s.processIdentity && ['claude', 'codex', 'omp', 'pi'].includes(s.harness)) {
             // Refresh native callbacks as links appear/disappear, preserving the reader cursor.
             adapter = new HerdrCliAdapter(
               adapter instanceof HerdrCliAdapter ? adapter.reader : adapter,

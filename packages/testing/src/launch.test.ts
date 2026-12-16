@@ -894,3 +894,82 @@ test('restart resumes the exact Claude conversation without a first message, and
     store.close();
   }
 });
+test('Agampo (pi) launches pin the cfrproxy provider, pass the model, and resume with --session', async () => {
+  const store = new Store(':memory:');
+  const client = new HerdrClient('fred', '/unused');
+  client.host.connected = true;
+  const resume = randomUUID();
+  let name = '';
+  const calls: { method: string; params: any }[] = [];
+  client.snapshot = async () => ({ agents: [] }) as any;
+  client.request = async (method, params: any) => {
+    calls.push({ method, params });
+    if (method === 'tab.create') return { root_pane: { pane_id: 'p', terminal_id: 'term' } };
+    if (method === 'agent.start') {
+      name = params.name;
+      return {};
+    }
+    if (method === 'agent.get')
+      return {
+        agent: {
+          name,
+          terminal_id: 'term',
+          pane_id: 'p',
+          agent: 'pi',
+          agent_session: { kind: 'id', value: resume },
+          interactive_ready: true,
+        },
+      };
+    if (method === 'pane.read') return { read: { text: '' } };
+    throw new Error(`Unexpected mutation: ${method}`);
+  };
+  const profile = launchProfileSchema.parse({
+    id: 'agampo',
+    hostId: 'fred',
+    label: 'Agampo',
+    harness: 'pi',
+    provider: 'Agampo · CFRproxy',
+    workspaceId: 'w',
+    roots: [tmpdir()],
+    args: ['--provider', 'cfrproxy'],
+    defaultModel: 'randy/q4-a3b-pool',
+    allowCustomModel: true,
+  });
+  const launcher = new Launcher(store, [profile], new Map([['fred', client]]));
+  try {
+    const fresh = await launcher.launch(
+      {
+        requestId: randomUUID(),
+        profileId: 'agampo',
+        cwd: tmpdir(),
+        name: 'New',
+        model: '',
+        prompt: '',
+      },
+      'device',
+    );
+    assert.equal(fresh.status, 'started', fresh.diagnostic);
+    const first = calls.find((c) => c.method === 'agent.start')!;
+    assert.equal(first.params.kind, 'pi');
+    assert.deepEqual(first.params.args, ['--provider', 'cfrproxy', '--model', 'randy/q4-a3b-pool']);
+    calls.length = 0;
+    const resumed = await launcher.launch(
+      {
+        requestId: randomUUID(),
+        profileId: 'agampo',
+        cwd: tmpdir(),
+        name: 'Saved',
+        model: '',
+        prompt: '',
+        resume,
+        restart: true as const,
+      },
+      'device',
+    );
+    assert.equal(resumed.status, 'started', resumed.diagnostic);
+    const again = calls.find((c) => c.method === 'agent.start')!;
+    assert.deepEqual(again.params.args.slice(0, 2), ['--session', resume]);
+  } finally {
+    store.close();
+  }
+});

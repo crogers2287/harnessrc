@@ -542,7 +542,7 @@ export async function createGateway(
           { statusCode: 409 },
         );
       const resume =
-        ['claude', 'codex'].includes(s.harness) &&
+        ['claude', 'codex', 'pi'].includes(s.harness) &&
         s.nativeSessionKind === 'id' &&
         z.uuid().safeParse(s.nativeSessionId).success
           ? s.nativeSessionId
@@ -594,7 +594,7 @@ export async function createGateway(
       );
       let transcriptPath: string | undefined;
       const root = (config.transcripts as Record<string, string | undefined>)[s.harness];
-      if (root && ['claude', 'codex', 'omp'].includes(s.harness))
+      if (root && ['claude', 'codex', 'omp', 'pi'].includes(s.harness))
         transcriptPath = await resolveTranscript(s, root).catch(() => undefined);
       let reportPath: string | undefined;
       try {

@@ -51,11 +51,19 @@ export const configSchema = z.object({
       },
     ]),
   transcripts: z
-    .object({ claude: z.string(), codex: z.string(), omp: z.string(), hermes: z.string() })
+    .object({
+      claude: z.string(),
+      codex: z.string(),
+      omp: z.string(),
+      // Pi-based harnesses (agampo) launched as Herdr's `pi` kind. Optional so older configs parse.
+      pi: z.string().default(path.join(home, '.pi/agent/sessions')),
+      hermes: z.string(),
+    })
     .default({
       claude: path.join(home, '.claude/projects'),
       codex: path.join(home, '.codex/sessions'),
       omp: path.join(home, '.omp/agent/sessions'),
+      pi: path.join(home, '.pi/agent/sessions'),
       hermes: path.join(home, '.hermes/state.db'),
     }),
   tailnet: z

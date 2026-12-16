@@ -4,7 +4,8 @@ export const agentLabel = (h: string) =>
     claude: 'Claude Code',
     codex: 'Codex',
     dsh: 'DSH',
-    omp: 'OMP / Pi',
+    omp: 'OMP',
+    pi: 'Agampo',
     hermes: 'Hermes',
     opencode: 'OpenCode',
   })[h] ?? h;
