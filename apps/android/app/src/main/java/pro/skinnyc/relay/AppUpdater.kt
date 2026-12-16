@@ -87,6 +87,11 @@ object AppUpdater {
                 if (e.status == 404) null else throw e
             }
             val current = installed(context)
+            if (latest == null) {
+                // 404: this gateway has no published APK (or predates /api/android/latest). Not "up to date".
+                if (manual) { failed = true; status = "No update is published on this gateway, so Relay can't check. Install updates from chat for now." }
+                return
+            }
             if (!shouldInstall(current, latest)) {
                 if (manual) { failed = false; status = "Relay is up to date (${BuildConfig.VERSION_NAME})." }
                 return
