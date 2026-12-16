@@ -221,3 +221,6 @@ Request: "add a button that lets us run /compact instantly, basically it will en
 - Verify (2026-12-16):
   - typecheck OK; eslint/prettier clean; `npm test` 275/275.
   - New tests: the detector, including the cursor variants; accept sends fixed keys only to the exact owner; the copy report refuses a missing formerNames, wrong cwd/pid or a non-UUID; an end-to-end provider-swap copy test.
+  - Deployed 29cccb6: health 200; node_modules is a real directory; rollback target f4cc0ef.
+  - Skygampo: Herdr already reports the copied ID e8944773 for pane w10:pAP (the compaction SessionStart hook fired). Relay binds it as session 3802e486 (working); the old row 8aadd1da is ended.
+  - Not reproduced live: a throwaway probe (~/relay-acct-probe) never showed the question. Its transcript owner was the account, not ANTHROPIC_AUTH_TOKEN.
