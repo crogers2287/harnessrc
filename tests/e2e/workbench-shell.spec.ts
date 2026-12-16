@@ -58,7 +58,8 @@ test('desktop 1440×900 shell geometry, tokens, dock and terminal bounds', async
   near(status.y + status.height, 900, 0);
   near(rail.width, 42);
   near(side.width, 252);
-  near((await box(page, '.wb-tabs')).height, 35);
+  // Sessions open from the sidebar; there is no tab strip.
+  await expect(page.locator('.wb-tabs')).toHaveCount(0);
   near((await box(page, '.wb-chathead')).height, 49);
   expect((await box(page, '.wb-content')).width).toBeLessThanOrEqual(850);
   expect((await box(page, '.wb-composerwrap')).width).toBeLessThanOrEqual(850);
@@ -132,7 +133,7 @@ test('mobile 390×844 shell: no overflow, reachable composer, 44px hit areas', a
   const small = await page.evaluate(() =>
     [
       ...document.querySelectorAll<HTMLElement>(
-        '.wb-top button, .wb-tabs button, .wb-chathead button, .wb-composerbar button',
+        '.wb-top button, .wb-chathead button, .wb-composerbar button',
       ),
     ]
       .filter((el) => el.offsetParent && getComputedStyle(el).visibility !== 'hidden')

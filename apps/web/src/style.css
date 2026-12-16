@@ -3172,6 +3172,52 @@ body,
 .session-action-location svg {
   flex-shrink: 0;
 }
+/* Right-click / ⋯ on desktop: a plain context menu at the pointer, no dimmed page. */
+dialog.session-action-sheet.as-menu {
+  position: fixed;
+  margin: 0;
+  width: 248px;
+  padding: 4px;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px #0008;
+}
+.session-action-sheet.as-menu::backdrop {
+  background: transparent;
+}
+.session-action-sheet.as-menu header {
+  margin: 0;
+  padding: 6px 8px 4px;
+}
+.session-action-sheet.as-menu header h2 {
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-weight: 600;
+}
+.session-action-sheet.as-menu header p,
+.session-action-sheet.as-menu header button {
+  display: none;
+}
+.session-action-sheet.as-menu .session-action-list {
+  gap: 0;
+}
+.session-action-sheet.as-menu .session-action-list > button {
+  min-height: 32px;
+  padding: 6px 8px;
+  gap: 10px;
+  border-radius: 4px;
+  font-size: 0.875rem;
+}
+.session-action-sheet.as-menu .session-action-list > button svg {
+  width: 16px;
+  height: 16px;
+}
+.session-action-sheet.as-menu .session-action-list > button:is(:hover, :focus-visible) {
+  background: var(--soft);
+}
+.session-action-sheet.as-menu .session-action-location {
+  padding: 6px 8px;
+  font-size: 0.75rem;
+}
 .session-action-confirm {
   display: flex;
   justify-content: flex-end;

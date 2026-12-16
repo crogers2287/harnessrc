@@ -19,7 +19,8 @@ export function SessionRow({
   open: () => void;
   children: ReactNode;
 }) {
-  const [actions, setActions] = useState(false);
+  // A point places a compact menu there (desktop pointer); true opens the full action sheet.
+  const [actions, setActions] = useState<false | true | { x: number; y: number }>(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const start = useRef({ x: 0, y: 0 });
   const held = useRef(false);
@@ -56,7 +57,7 @@ export function SessionRow({
           e.preventDefault();
           cancel();
           held.current = true;
-          setActions(true);
+          setActions(pointerMenu() ? { x: e.clientX, y: e.clientY } : true);
         }}
       >
         {children}
@@ -64,16 +65,37 @@ export function SessionRow({
       <button
         className="session-row-menu"
         aria-label={`Actions for ${sessionLabel(session)}`}
-        onClick={() => setActions(true)}
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          setActions(pointerMenu() ? { x: r.right, y: r.bottom + 4 } : true);
+        }}
       >
         <MoreHorizontal size={20} />
       </button>
-      {actions && <SessionActions session={session} close={() => setActions(false)} />}
+      {actions && (
+        <SessionActions
+          session={session}
+          at={actions === true ? undefined : actions}
+          close={() => setActions(false)}
+        />
+      )}
     </div>
   );
 }
 
-function SessionActions({ session: s, close }: { session: SessionView; close: () => void }) {
+/** Desktop with a mouse: a small menu at the pointer. Touch and narrow screens keep the sheet. */
+const pointerMenu = () => matchMedia('(min-width: 768px) and (pointer: fine)').matches;
+const MENU_W = 248;
+
+function SessionActions({
+  session: s,
+  at,
+  close,
+}: {
+  session: SessionView;
+  at?: { x: number; y: number };
+  close: () => void;
+}) {
   const [mode, setMode] = useState<'menu' | 'rename' | 'archive' | 'interrupt' | 'swap'>('menu');
   const [name, setName] = useState(sessionLabel(s));
   const dialog = useRef<HTMLDialogElement>(null);
@@ -105,10 +127,19 @@ function SessionActions({ session: s, close }: { session: SessionView; close: ()
       previous?.focus({ preventScroll: true });
     };
   }, []);
+  const menu = at && mode === 'menu';
   return (
     <dialog
       ref={dialog}
-      className="session-action-sheet"
+      className={`session-action-sheet${menu ? ' as-menu' : ''}`}
+      style={
+        menu
+          ? {
+              left: Math.max(8, Math.min(at.x, innerWidth - MENU_W - 8)),
+              top: Math.max(8, Math.min(at.y, innerHeight - 320)),
+            }
+          : undefined
+      }
       aria-labelledby="session-action-title"
       onCancel={(e) => {
         e.preventDefault();

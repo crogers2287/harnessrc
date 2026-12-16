@@ -2,6 +2,7 @@ import { startHarness, harnessReady } from './start-harness.ts';
 import { z } from 'zod';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Runtime } from './runtime.ts';
+import type { Session } from '@harnessrc/protocol';
 import type { Launcher } from './launch.ts';
 import { idleDescendants, resumeCodexProvider } from './codex-provider-resume.ts';
 import { CodexDaemon } from '../../../packages/adapters/src/codex-daemon.ts';
@@ -30,6 +31,24 @@ export type SwapReceipt = {
   terminalId?: string;
   diagnostic?: string;
 };
+/**
+ * The launch profile that started this exact native owner: the latest started provider swap
+ * bound to its terminal, else the launch receipt for its terminal and native session.
+ */
+export function launchProfileId(store: Runtime['store'], s: Session): string | undefined {
+  const swapRow = store.db
+    .prepare(
+      "SELECT receipt FROM provider_swaps WHERE session_id=? AND json_extract(receipt,'$.terminalId')=? AND json_extract(receipt,'$.status')='started' ORDER BY created_at DESC LIMIT 1",
+    )
+    .get(s.id, s.terminalId);
+  if (swapRow) return JSON.parse(String(swapRow.receipt)).profileId;
+  const launchRow = store.db
+    .prepare(
+      "SELECT body FROM launches WHERE json_extract(receipt,'$.terminalId')=? AND json_extract(receipt,'$.nativeSessionId')=? AND json_extract(receipt,'$.status')='started' ORDER BY created_at DESC LIMIT 1",
+    )
+    .get(s.terminalId, s.nativeSessionId);
+  return launchRow ? JSON.parse(String(launchRow.body)).profileId : undefined;
+}
 /** Herdr is the only lifecycle owner. A replacement never starts before the old owner exits. */
 export class ProviderSwaps {
   constructor(
@@ -128,23 +147,7 @@ export class ProviderSwaps {
       : [];
     // Attribute only a receipt bound to this exact native owner. Never infer a
     // provider from a model name, project directory, or another session.
-    const swapRow = this.runtime.store.db
-      .prepare(
-        "SELECT receipt FROM provider_swaps WHERE session_id=? AND json_extract(receipt,'$.terminalId')=? AND json_extract(receipt,'$.status')='started' ORDER BY created_at DESC LIMIT 1",
-      )
-      .get(id, s.terminalId);
-    const launchRow = !swapRow
-      ? this.runtime.store.db
-          .prepare(
-            "SELECT body FROM launches WHERE json_extract(receipt,'$.terminalId')=? AND json_extract(receipt,'$.nativeSessionId')=? AND json_extract(receipt,'$.status')='started' ORDER BY created_at DESC LIMIT 1",
-          )
-          .get(s.terminalId, s.nativeSessionId)
-      : undefined;
-    const profileId = swapRow
-      ? JSON.parse(String(swapRow.receipt)).profileId
-      : launchRow
-        ? JSON.parse(String(launchRow.body)).profileId
-        : undefined;
+    const profileId = launchProfileId(this.runtime.store, s);
     let currentProvider: string | undefined;
     try {
       if (profileId) currentProvider = this.launcher.profile(profileId).provider;

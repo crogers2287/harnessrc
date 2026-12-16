@@ -252,13 +252,39 @@ export function ModelControls({
   const model = catalog.groups
     .find((g) => g.id === choice.provider)
     ?.models.find((m) => m.id === choice.model);
+  // A pinned model (cfrproxy) changes by resuming the conversation in a new process.
+  const resume = !!catalog.restartProfile && choice.model !== current.model;
   const change = useMutation({
-    mutationFn: () =>
-      api(`/api/sessions/${session.id}/model`, {
-        method: 'POST',
-        headers: { 'X-RC-Generation': session.generation },
-        body: JSON.stringify({ ...choice, ...(effort ? { reasoningEffort: effort } : {}) }),
-      }),
+    mutationFn: async () => {
+      if (!resume)
+        return api(`/api/sessions/${session.id}/model`, {
+          method: 'POST',
+          headers: { 'X-RC-Generation': session.generation },
+          body: JSON.stringify({ ...choice, ...(effort ? { reasoningEffort: effort } : {}) }),
+        });
+      let receipt = await api<{ requestId: string; status: string; diagnostic?: string }>(
+        `/api/sessions/${session.id}/provider-swap`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            requestId: crypto.randomUUID(),
+            generation: session.generation,
+            profileId: catalog.restartProfile,
+            model: choice.model,
+            confirm: true,
+          }),
+        },
+      );
+      for (let i = 0; receipt.status === 'restarting' && i < 60; i++) {
+        await new Promise((r) => setTimeout(r, 2000));
+        receipt = await api(`/api/sessions/${session.id}/provider-swap/${receipt.requestId}`);
+      }
+      if (receipt.status !== 'started')
+        throw new Error(
+          receipt.diagnostic ?? 'The switch is unconfirmed. Check the Agent pane before retrying.',
+        );
+      return receipt;
+    },
     onSuccess: async () => {
       await query.invalidateQueries({ queryKey: ['session-models', session.id] });
       await query.invalidateQueries({ queryKey: ['sessions'] });
@@ -320,7 +346,7 @@ export function ModelControls({
               setEffort(e.target.value);
               change.reset();
             }}
-            disabled={change.isPending}
+            disabled={change.isPending || resume}
           >
             <option value="">Harness default</option>
             {model.reasoningEfforts.map((e) => (
@@ -337,9 +363,23 @@ export function ModelControls({
         className="primary"
         disabled={change.isPending || !session.connected || !session.capabilities.changeModel}
       >
-        {change.isPending ? 'Applying…' : 'Apply model settings'}
+        {change.isPending
+          ? resume
+            ? 'Switching…'
+            : 'Applying…'
+          : resume
+            ? 'Switch model'
+            : 'Apply model settings'}
       </button>
-      {change.isSuccess && <p role="status">Native model settings saved.</p>}
+      {resume && !change.isPending && (
+        <p className="helper">
+          Claude Code restarts on {choice.model} and resumes this conversation (about 10 seconds).
+          Set the thinking level again afterwards.
+        </p>
+      )}
+      {change.isSuccess && (
+        <p role="status">{resume ? 'Model switched.' : 'Native model settings saved.'}</p>
+      )}
       {change.error && <p role="alert">{change.error.message}</p>}
     </form>
   );

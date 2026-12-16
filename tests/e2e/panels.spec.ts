@@ -61,6 +61,12 @@ async function openAtlas(page: Page) {
   const row = page.locator('button.session-row').filter({ hasText: 'Atlas API' }).first();
   const composer = page.locator('.wb-composerbar');
   await expect.poll(async () => (await row.isVisible()) || (await composer.isVisible())).toBe(true);
+  // A phone that reopened another conversation opens the drawer to switch.
+  if (
+    !(await row.isVisible()) &&
+    !(await page.locator('.wb-chathead').innerText()).includes('Atlas API')
+  )
+    await page.getByRole('button', { name: 'Open sessions' }).first().click();
   if (await row.isVisible()) await row.click();
   await expect(composer).toBeVisible();
   await expect(page.locator('.wb-chathead')).toContainText('Atlas API');
@@ -264,47 +270,16 @@ test('explorer resizes and the workbench dock collapses, both persisted', async 
   expect(await noOverflow(page)).toBe(true);
 });
 
-test('open-session tabs reorder by drag and by Alt+Shift+Arrow, and the order persists', async ({
-  page,
-}) => {
+test('sessions open from the sidebar without a tab strip', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await routeSecondSession(page);
   await pair(page);
   await openAtlas(page);
   await page.locator('button.session-row').filter({ hasText: 'Beta API' }).first().click();
-  const labels = () => page.locator('.wb-tabs .wb-tab .wb-tab-label').allInnerTexts();
-  await expect(page.locator('.wb-tabs .wb-tab')).toHaveCount(2);
-  const initial = await labels();
-  expect(initial[0]).toContain('Atlas API');
-  expect(initial[1]).toContain('Beta API');
-
-  // Pointer drag: Atlas onto the far side of Beta.
-  const first = (await page.locator('.wb-tabs .wb-tab').nth(0).boundingBox())!;
-  const second = (await page.locator('.wb-tabs .wb-tab').nth(1).boundingBox())!;
-  await page.mouse.move(first.x + first.width / 2, first.y + first.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(second.x + second.width - 4, second.y + second.height / 2, { steps: 12 });
-  await page.mouse.up();
-  await expect.poll(labels).toEqual([initial[1], initial[0]]);
-
-  // A short press is still a click that selects, not a drag.
-  await page.locator('.wb-tabs .wb-tab .wb-tab-label').filter({ hasText: 'Atlas API' }).click();
-  await expect(page.locator('.wb-tabs .wb-tab[data-selected="true"]')).toContainText('Atlas API');
-  await expect.poll(labels).toEqual([initial[1], initial[0]]);
-
-  // Keyboard move back to the front; focus stays on the moved tab.
-  const atlas = page.locator('.wb-tabs .wb-tab .wb-tab-label').filter({ hasText: 'Atlas API' });
-  await atlas.focus();
-  await page.keyboard.press('Alt+Shift+ArrowLeft');
-  await expect.poll(labels).toEqual(initial);
-  await expect(atlas).toBeFocused();
-  await page.keyboard.press('Alt+Shift+ArrowRight');
-  await expect.poll(labels).toEqual([initial[1], initial[0]]);
-
-  await page.reload();
-  await page.locator('.wb').waitFor();
-  await expect(page.locator('.wb-tabs .wb-tab')).toHaveCount(2);
-  await expect.poll(labels).toEqual([initial[1], initial[0]]);
+  await expect(page.locator('.wb-chathead')).toContainText('Beta API');
+  await page.locator('button.session-row').filter({ hasText: 'Atlas API' }).first().click();
+  await expect(page.locator('.wb-chathead')).toContainText('Atlas API');
+  await expect(page.locator('.wb-tabs')).toHaveCount(0);
 });
 
 test('phone terminal minimizes and maximizes, resizes by touch, never covers the composer', async ({

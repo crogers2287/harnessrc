@@ -5,7 +5,7 @@ import { RelayClient } from '../../mcp/src/client.ts';
 import { registerWorkbenchFiles } from './workbench-files.ts';
 import { registerWorkbenchTerminals } from './workbench-terminal.ts';
 import { dshTerminalOutput } from './dsh-terminal.ts';
-import { answerTerminalPrompt, terminalPrompt } from './terminal-prompt.ts';
+import { answerTerminalPrompt, terminalActivity, terminalPrompt } from './terminal-prompt.ts';
 import { taskInputSchema } from '@harnessrc/protocol';
 import { SessionCommands } from './commands.ts';
 import { notificationFeed } from './notifications.ts';
@@ -16,6 +16,7 @@ import { publishArtifact } from './artifacts.ts';
 import { VoiceService, MAX_VOICE_BYTES, voiceMimeSchema } from './voice.ts';
 import { sendMessage } from './messages.ts';
 import { ProviderSwaps } from './provider-swap.ts';
+import { ClaudeModels } from './claude-model.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { deliverSteer } from './steering.ts';
 import { Launcher, launchRequestSchema } from './launch.ts';
@@ -75,6 +76,7 @@ export async function createGateway(
     runtime.zcodeHosts,
   );
   launcher.recover();
+  runtime.claudeModels = new ClaudeModels(runtime, launcher);
   const helper = new HelperConversations(store, config.helperConnections);
   const attention = new HelperAttention(
     store,
@@ -743,6 +745,11 @@ export async function createGateway(
     const prompt = await terminalPrompt(runtime, id);
     if (!prompt) return reply.code(404).send({ error: 'No terminal prompt to show' });
     return prompt;
+  });
+  app.get('/api/sessions/:id/terminal-activity', async (req) => {
+    const { id } = z.object({ id: z.string() }).parse(req.params);
+    check(req, id);
+    return { activity: (await terminalActivity(runtime, id)) ?? null };
   });
   app.post('/api/sessions/:id/terminal-prompt/answer', async (req) => {
     const { id } = z.object({ id: z.string() }).parse(req.params);

@@ -33,11 +33,14 @@ import { TaskQueue } from '@harnessrc/task-queue';
 import { InteractionBroker } from '@harnessrc/interaction-broker';
 import type { Config } from './config.ts';
 import { prune } from './prune.ts';
+import type { ClaudeModels } from './claude-model.ts';
 export class Runtime extends EventEmitter {
   subagents: SubagentReader;
   execWorkers: CodexExecWorkers;
   claudeQuestions = new ClaudeQuestions(this);
   claudeSteering = new ClaudeSteering(this);
+  /** Set by the server once the launcher exists. */
+  claudeModels?: ClaudeModels;
   private claudeGoals: ClaudeGoals;
   dshHosts = new Map<string, DshHost>();
   zcodeHosts = new Map<string, ZcodeHost>();
@@ -357,6 +360,12 @@ export class Runtime extends EventEmitter {
             this.config.hosts.find((h) => h.id === hostId)?.localFiles
           )
             adapter.goal = (session) => this.claudeGoals.read(session);
+          if (adapter && !adapter.models && s.harness === 'claude' && this.claudeModels) {
+            const models = this.claudeModels;
+            adapter.models = (session) => models.models(session);
+            adapter.setModel = (session, value) => models.setModel(session, value);
+            adapter.capabilities.changeModel = true;
+          }
           s.capabilities = adapter?.capabilities ?? capabilities([]);
           if (s.harness === 'claude')
             s.capabilities = {

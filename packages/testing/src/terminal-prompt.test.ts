@@ -6,6 +6,7 @@ import { fixture } from './helpers.ts';
 import {
   cleanScreen,
   menuKeys,
+  parseActivity,
   parseMenu,
   TERMINAL_PROMPT_MAX_CHARS,
 } from '../../../apps/gateway/src/terminal-prompt.ts';
@@ -201,4 +202,30 @@ test('terminal prompt text is capped to its tail and redacted', () => {
   assert.match(text, /^line \d+ x+\n/, 'the cut starts on a whole line');
   assert.match(text, /api_key=\[REDACTED\]$/);
   assert.equal(cleanScreen('\u001b]0;title\u0007a\u0007b\r\nc'), 'ab\nc');
+});
+
+test('compaction shows from the status line only, with its elapsed time', () => {
+  const box = ['', '─'.repeat(40), '>', '─'.repeat(40), '  codex/gpt-6.3-astra | 199k / 256k'];
+  assert.deepEqual(
+    parseActivity(
+      [
+        '    $wins=@(foreach($p in (Get-Process $n -ErrorAction SilentlyConti…',
+        '',
+        '· Compacting conversation… (4m 39s · ↓ 14.2k tokens)',
+        '  ⎿  Tip: Use /btw to ask a side question without interrupting Claude',
+        ...box,
+      ].join('\n'),
+    ),
+    { kind: 'compacting', elapsed: '4m 39s' },
+  );
+  assert.deepEqual(parseActivity(['✻ Compacting conversation…', ...box].join('\n')), {
+    kind: 'compacting',
+  });
+  // Finished, quoted, or prose mentions are not live compaction.
+  for (const line of [
+    '⎿ Compacted conversation (ctrl+o for history)',
+    'I am Compacting conversation history in the docs.',
+    '  "Compacting conversation…" is printed by Claude Code',
+  ])
+    assert.equal(parseActivity([line, ...box].join('\n')), undefined);
 });

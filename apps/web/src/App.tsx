@@ -3,7 +3,7 @@ import { WorkbenchInspector, type WorkbenchTab } from './WorkbenchInspector.tsx'
 import { WorkspaceCleanup, cleanupCandidates } from './WorkspaceCleanup.tsx';
 import { WorkbenchShell, WorkbenchStatus, dotTone, projectName, type RailTarget } from './WorkbenchShell.tsx';
 import { WorkbenchTerminal } from './WorkbenchTerminal.tsx';
-import { WorkspaceTabs, useWorkspaceTabs } from './WorkspaceTabs.tsx';
+import { useWorkspaceTabs } from './WorkspaceTabs.tsx';
 import { conversationItems } from './conversation-items.ts';
 import { ProviderSwap } from './ProviderSwap.tsx';
 import { ReadingPreferences, usePreferences, feedback } from './preferences.tsx';
@@ -680,25 +680,6 @@ export function App() {
         ) : undefined
       }
     >
-      {(!helperOpen || !mobile) && !view && selected && (
-        <WorkspaceTabs
-          ids={workspaceTabs.ids}
-          sessions={sessions}
-          activeId={selected.id}
-          select={(id) => navigate({ session: id })}
-          reorder={workspaceTabs.setIds}
-          add={() => (mobile ? openDrawer() : setPaletteOpen(true))}
-          close={(id) => {
-            const remaining = workspaceTabs.ids.filter((tab) => tab !== id);
-            workspaceTabs.setIds(remaining);
-            if (id === selected.id) {
-              const next = [...remaining].reverse().find((tab) => sessions.some((s) => s.id === tab));
-              if (next) navigate({ session: next });
-              else navigate({ view: 'workspace-empty' });
-            }
-          }}
-        />
-      )}
       {helperOpen && mobile ? null : view === 'new' ? (
         <NewSession
           sessions={sessions}
@@ -1671,6 +1652,7 @@ function Conversation({
               stop={() => command.mutate('/stop')}
               now={clock}
               terminalOutput={detail.data?.terminalOutput ?? ''}
+              sessionId={session.ownership === 'herdr-cli' ? session.id : undefined}
             />
           )}
         <div className="interaction-stack">
@@ -2029,6 +2011,7 @@ function WorkingIndicator({
   stop,
   now,
   terminalOutput,
+  sessionId,
 }: {
   harness: string;
   events: Event[];
@@ -2037,8 +2020,18 @@ function WorkingIndicator({
   stop: () => void;
   now: number;
   terminalOutput: string;
+  /** A Herdr terminal session: its screen shows work the transcript does not, such as compaction. */
+  sessionId?: string;
 }) {
   const active = activeToolCalls(events);
+  const screen = useQuery<{ activity: { kind: 'compacting'; elapsed?: string } | null }>({
+    queryKey: ['terminal-activity', sessionId],
+    queryFn: () => api(`/api/sessions/${sessionId}/terminal-activity`),
+    enabled: !!sessionId,
+    refetchInterval: 3000,
+    retry: false,
+  });
+  const compacting = screen.data?.activity?.kind === 'compacting' ? screen.data.activity : undefined;
 
   const latest = [...events]
     .reverse()
@@ -2053,8 +2046,9 @@ function WorkingIndicator({
           'assistant.message',
         ].includes(e.kind),
     );
-  const detail =
-    latest?.kind === 'tool.invocation'
+  const detail = compacting
+    ? `Compacting conversation…${compacting.elapsed ? ` ${compacting.elapsed}` : ''}`
+    : latest?.kind === 'tool.invocation'
       ? `Using ${String(latest.data.tool ?? 'a tool')}`
       : latest?.kind === 'assistant.delta'
         ? 'Writing a response'
@@ -2067,8 +2061,8 @@ function WorkingIndicator({
         <i />
       </span>
       <span>
-        <strong role="status" aria-label={`${harness} is working`}>
-          {harness} is working
+        <strong role="status" aria-label={`${harness} is ${compacting ? 'compacting' : 'working'}`}>
+          {harness} is {compacting ? 'compacting' : 'working'}
         </strong>
         <span className="working-detail">{detail}</span>
       </span>

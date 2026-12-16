@@ -232,6 +232,11 @@ export type ModelCatalog = {
   current?: ModelSelection;
   default: ModelSelection;
   reason?: string;
+  /**
+   * The model is fixed for the running process: switch it by resuming the conversation with
+   * this launch profile (POST provider-swap).
+   */
+  restartProfile?: string;
   groups: {
     id: string;
     name: string;

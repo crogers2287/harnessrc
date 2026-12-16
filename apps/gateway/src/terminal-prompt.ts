@@ -173,3 +173,26 @@ export async function answerTerminalPrompt(
     answering.delete(id);
   }
 }
+
+/**
+ * Work the agent reports only on its screen. Today that is compaction: Claude Code shows
+ * "· Compacting conversation… (4m 39s · ↓ 14.2k tokens)" above its input box while the session
+ * still reads as working. Only a spinner-led status line near the bottom counts, so a quoted or
+ * finished ("Compacted") compaction in the scrollback never does.
+ */
+export function parseActivity(screen: string) {
+  for (const line of screen.split('\n').slice(-16).reverse()) {
+    const match = line.match(/^\s*[^\w\s]{1,2}\s+Compacting (?:conversation|context)\b(.*)$/i);
+    if (!match) continue;
+    const elapsed = match[1].match(/\((\d+h )?(\d+m )?\d+s\b/)?.[0].slice(1);
+    return { kind: 'compacting' as const, ...(elapsed ? { elapsed } : {}) };
+  }
+  return undefined;
+}
+
+export async function terminalActivity(runtime: Runtime, id: string) {
+  const session = runtime.store.session(id);
+  if (session.status !== 'working') return undefined;
+  const read = await readScreen(runtime, id);
+  return read ? parseActivity(read.text) : undefined;
+}

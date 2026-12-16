@@ -603,14 +603,14 @@ body {
   background: var(--wb-blue);
   flex: none;
 }
-.wb .wb-sidebar .session-row-wrap > :not(.session-row) {
+.wb .wb-sidebar .session-row-wrap > .session-row-menu {
   position: absolute;
   right: 4px;
   top: 50%;
   transform: translateY(-50%);
   opacity: 0;
 }
-.wb .wb-sidebar .session-row-wrap:is(:hover, :focus-within) > :not(.session-row) {
+.wb .wb-sidebar .session-row-wrap:is(:hover, :focus-within) > .session-row-menu {
   opacity: 1;
 }
 .wb .wb-sidebar .empty {
