@@ -34,6 +34,7 @@ import { InteractionBroker } from '@harnessrc/interaction-broker';
 import type { Config } from './config.ts';
 import { prune } from './prune.ts';
 import type { ClaudeModels } from './claude-model.ts';
+import type { PiModels } from './pi-model.ts';
 export class Runtime extends EventEmitter {
   subagents: SubagentReader;
   execWorkers: CodexExecWorkers;
@@ -41,6 +42,7 @@ export class Runtime extends EventEmitter {
   claudeSteering = new ClaudeSteering(this);
   /** Set by the server once the launcher exists. */
   claudeModels?: ClaudeModels;
+  piModels?: PiModels;
   private claudeGoals: ClaudeGoals;
   dshHosts = new Map<string, DshHost>();
   zcodeHosts = new Map<string, ZcodeHost>();
@@ -319,7 +321,11 @@ export class Runtime extends EventEmitter {
               );
             }
           }
-          if (adapter && s.processIdentity && ['claude', 'codex', 'omp', 'pi'].includes(s.harness)) {
+          if (
+            adapter &&
+            s.processIdentity &&
+            ['claude', 'codex', 'omp', 'pi'].includes(s.harness)
+          ) {
             // Refresh native callbacks as links appear/disappear, preserving the reader cursor.
             adapter = new HerdrCliAdapter(
               adapter instanceof HerdrCliAdapter ? adapter.reader : adapter,
@@ -362,6 +368,18 @@ export class Runtime extends EventEmitter {
             adapter.goal = (session) => this.claudeGoals.read(session);
           if (adapter && !adapter.models && s.harness === 'claude' && this.claudeModels) {
             const models = this.claudeModels;
+            adapter.models = (session) => models.models(session);
+            adapter.setModel = (session, value) => models.setModel(session, value);
+            adapter.capabilities.changeModel = true;
+          }
+          if (
+            adapter &&
+            !adapter.models &&
+            s.harness === 'pi' &&
+            this.piModels &&
+            this.config.hosts.find((h) => h.id === hostId)?.localFiles
+          ) {
+            const models = this.piModels;
             adapter.models = (session) => models.models(session);
             adapter.setModel = (session, value) => models.setModel(session, value);
             adapter.capabilities.changeModel = true;
@@ -593,7 +611,9 @@ export class Runtime extends EventEmitter {
                 (i) =>
                   i.route !== 'claude-hook' &&
                   (i.status === 'pending' ||
-                    (['dsh-native', 'codex-native', 'zcode-native', 'pi-studio-ui'].includes(i.route) &&
+                    (['dsh-native', 'codex-native', 'zcode-native', 'pi-studio-ui'].includes(
+                      i.route,
+                    ) &&
                       i.status === 'uncertain')) &&
                   !ids.has(i.nativeRequestId),
               )) {
@@ -635,7 +655,8 @@ export class Runtime extends EventEmitter {
     if (pi) {
       if (!pi.adapters.has(id)) await pi.refresh();
       const adapter = pi.adapters.get(id);
-      if (!adapter) throw new Error('pi-studio conversation is not available yet. Reopen the session.');
+      if (!adapter)
+        throw new Error('pi-studio conversation is not available yet. Reopen the session.');
       this.adapters.set(id, adapter);
       await this.readConversation(s, adapter);
       return;

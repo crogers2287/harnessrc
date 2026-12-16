@@ -403,3 +403,23 @@ Request: "can we make our app work better with agent teams, agents, and swarms? 
 - Resume parity: Herdr's pi integration binds sessions by transcript *path* (`kind: path`). Launch now matches `<ts>_<id>.jsonl` against the resume id (`sameNativeSession`), and quick restart, web "Relaunch with settings" and Android `restartDraft` take the id from the filename. Android label `pi` changed to "Agampo".
 - Not wired (same as OMP): live steer, model change on a running session, subagent view, provider swap.
 - Verified: typecheck, lint, tests 284/284, Android `testDebugUnitTest` green.
+
+## REQ-030 — Codex subagents show in the Agents tab (2026-12-16)
+- Request: "look at the Learns session, how Codex is trying to use sub-agents… make those show up the same way that the Claude Code ones do in the Agents tab." The user chose option A.
+- Cause: Learns never called native `spawn_agent`. It started Claude workers through acpx (`claude-acp-randy`), which Relay cannot see. Through cfrproxy, Codex's namespace tools reach the model as opaque `cfrns_<hash>` aliases, so the model could not recognise `spawn_agent` or the Relay tools ("unsupported call").
+- Fix (config only, outside the repo): `~/.codex/AGENTS.md` gained a "Subagents: native spawn_agent only" rule. It says: use `spawn_agent`/`send_input`/`wait_agent`/`close_agent` (picked by description even when aliased); never acpx, `claude -p`, `codex exec` or shell loops; if the tools are missing, stop and say so.
+- Verify (2026-12-16):
+  - Probe 1 was told to use spawn_agent explicitly. Children Hypatia and Ampere were listed by `relay_subagents` (kind subagent, model, status), and the conversation was readable.
+  - Probe 2 came after the rule, with a plain "fan out 2 subagents" prompt. Native children Harvey→ALPHA and Kant→BETA.
+- Open: `wait_agent`/`close_agent` still return "unsupported call" through the cfrproxy aliasing; results arrive through completion notifications instead. Option B (a cfrproxy alias fix) would close that.
+
+## REQ-031 — Model and thinking controls for Agampo (pi) and pi-studio sessions (2026-12-16)
+- Request (Relay, with a screenshot): "It is saying the model does not expose thinking or model or any of that stuff." The popover read "This harness does not expose live model or thinking changes." The session was agampo-smoke-2 (harness `pi`, changeModel false).
+- Agampo (`apps/gateway/src/pi-model.ts`, `PiModels`):
+  - Catalog: the agent dir's scoped `settings.enabledModels`, with names and reasoning from `models.json`. Pi's `/model` only accepts an exact reference from that list; anything else opens its picker.
+  - Current model and thinking level: the last `model_change` / `thinking_level_change` in the session JSONL. The transcript must resolve inside `transcripts.pi`.
+  - Changes are typed into the idle CLI as `/model <provider>/<id>` and `/thinking <level>` (off, minimal, low, medium, high). Each is confirmed by Pi's "Model: …" / "Thinking level: …" status line.
+  - Guards, same as Claude: busy agent, unsent text in the editor (the box between the last two `───` rules), and a model outside the list.
+  - Wired in runtime for `pi` sessions on hosts with `localFiles`.
+- pi-studio daemon sessions (`PiStudioAdapter`): `changeModel`. Catalog from `list_provider_models`, grouped by model provider with per-model `thinkingLevels`. Current model from `list_agents_request`; default from `resolve_default_model`. Changes go through `agent_set_model_request` and `agent_set_thinking_request`, confirmed by re-reading. The host syncs `session.model` from `agent_update` pushes.
+- Verify: typecheck and eslint clean; `npm test` 289/289 (new: pi-model ×4, pi-studio models ×1).

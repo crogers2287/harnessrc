@@ -17,6 +17,7 @@ import { VoiceService, MAX_VOICE_BYTES, voiceMimeSchema } from './voice.ts';
 import { sendMessage } from './messages.ts';
 import { ProviderSwaps, launchSettings } from './provider-swap.ts';
 import { ClaudeModels } from './claude-model.ts';
+import { PiModels } from './pi-model.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { deliverSteer } from './steering.ts';
 import { Launcher, launchRequestSchema } from './launch.ts';
@@ -79,6 +80,7 @@ export async function createGateway(
   );
   launcher.recover();
   runtime.claudeModels = new ClaudeModels(runtime, launcher);
+  runtime.piModels = new PiModels(runtime, config.transcripts.pi);
   const helper = new HelperConversations(store, config.helperConnections);
   const attention = new HelperAttention(
     store,

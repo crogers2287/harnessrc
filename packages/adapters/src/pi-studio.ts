@@ -6,6 +6,8 @@ import {
   type Adapter,
   type Interaction,
   type InteractionInput,
+  type ModelCatalog,
+  type ModelSelection,
   type Session,
   type SourceEvent,
   type Task,
@@ -350,6 +352,7 @@ export class PiStudioAdapter implements Adapter {
     'answerQuestion',
     'approveAction',
     'rejectAction',
+    'changeModel',
   ]);
   timeline: PiStudioTimeline;
   private subscribedOn = -1;
@@ -462,6 +465,95 @@ export class PiStudioAdapter implements Adapter {
     await this.checkBinding(s);
     const r = await this.client.rpc({ type: 'interrupt_agent', agentId: this.agentId });
     if ((r.payload?.ok ?? r.ok) === false) throw new Error('pi-studio did not stop the turn');
+  }
+  private async agentInfo() {
+    const listed = await this.client.rpc({ type: 'list_agents_request' });
+    const agent = (listed.payload?.agents ?? listed.agents ?? []).find(
+      (a: any) => a.agentId === this.agentId,
+    );
+    if (!agent) throw new Error('pi-studio no longer has this session');
+    return agent;
+  }
+  async models(_s: Session): Promise<ModelCatalog> {
+    const agent = await this.agentInfo();
+    const listed = await this.client.rpc({
+      type: 'list_provider_models',
+      provider: agent.provider ?? 'pi',
+      agentId: this.agentId,
+      ...(agent.cwd ? { cwd: agent.cwd } : {}),
+    });
+    const groups = new Map<string, ModelCatalog['groups'][number]>();
+    const add = (provider: string, m: ModelCatalog['groups'][number]['models'][number]) => {
+      const group = groups.get(provider) ?? { id: provider, name: provider, models: [] };
+      group.models.push(m);
+      groups.set(provider, group);
+    };
+    for (const m of listed.payload?.models ?? listed.models ?? [])
+      add(String(m.provider), {
+        id: String(m.id),
+        name: String(m.label ?? m.id),
+        reasoningEfforts:
+          m.reasoning && Array.isArray(m.thinkingLevels) ? m.thinkingLevels : undefined,
+      });
+    const current: ModelSelection | undefined = agent.model
+      ? {
+          provider: String(agent.modelProvider ?? ''),
+          model: String(agent.model),
+          ...(agent.thinkingLevel ? { reasoningEffort: String(agent.thinkingLevel) } : {}),
+        }
+      : undefined;
+    // pi can run a model its catalogue does not list (a custom provider); keep it selectable.
+    if (current && !groups.get(current.provider)?.models.some((m) => m.id === current.model))
+      add(current.provider, { id: current.model, name: current.model });
+    let fallback = current;
+    if (!fallback) {
+      const d = await this.client.rpc({
+        type: 'resolve_default_model',
+        provider: agent.provider ?? 'pi',
+        cwd: agent.cwd ?? '',
+      });
+      const r = d.payload ?? d;
+      fallback = {
+        provider: String(r.modelProvider ?? ''),
+        model: String(r.model ?? ''),
+        ...(r.thinkingLevel ? { reasoningEffort: String(r.thinkingLevel) } : {}),
+      };
+    }
+    return { groups: [...groups.values()], current, default: fallback };
+  }
+  async setModel(s: Session, selection: ModelSelection) {
+    await this.checkBinding(s);
+    const catalog = await this.models(s);
+    const option = catalog.groups
+      .find((g) => g.id === selection.provider)
+      ?.models.find((m) => m.id === selection.model);
+    if (
+      !option ||
+      (selection.reasoningEffort && !option.reasoningEfforts?.includes(selection.reasoningEffort))
+    )
+      throw new Error('Choose an available pi model');
+    const now = catalog.current;
+    if (now?.provider !== selection.provider || now?.model !== selection.model)
+      await this.client.rpc({
+        type: 'agent_set_model_request',
+        agentId: this.agentId,
+        provider: selection.provider,
+        modelId: selection.model,
+      });
+    if (selection.reasoningEffort)
+      await this.client.rpc({
+        type: 'agent_set_thinking_request',
+        agentId: this.agentId,
+        level: selection.reasoningEffort,
+      });
+    const after = await this.models(s);
+    if (
+      after.current?.provider !== selection.provider ||
+      after.current?.model !== selection.model ||
+      (selection.reasoningEffort && after.current?.reasoningEffort !== selection.reasoningEffort)
+    )
+      throw new Error('pi-studio did not confirm the model change');
+    return after;
   }
   async interactions(_s: Session): Promise<InteractionInput[]> {
     return this.uiRequests()

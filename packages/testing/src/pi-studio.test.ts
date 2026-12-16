@@ -324,3 +324,110 @@ test('pi-studio client: hello first, no Origin, RPC by requestId, pushes reach t
     await new Promise((r) => wss.close(r));
   }
 });
+
+test('pi-studio models: catalogue grouped by provider, set model then thinking, confirmed by re-read', async () => {
+  const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  await new Promise((r) => wss.once('listening', r));
+  const port = (wss.address() as { port: number }).port;
+  const agent: any = {
+    agentId: 'a1',
+    status: 'idle',
+    cwd: '/w',
+    provider: 'pi',
+    model: 'randy/qengine',
+    modelProvider: 'randy',
+  };
+  const calls: any[] = [];
+  wss.on('connection', (ws) => {
+    ws.on('message', (d) => {
+      const f = JSON.parse(String(d));
+      if (f.type === 'hello')
+        return ws.send(
+          JSON.stringify({ type: 'status', payload: { status: 'server_info', serverId: 'srv' } }),
+        );
+      const m = f.message;
+      calls.push(m);
+      const reply = (body: any) =>
+        ws.send(JSON.stringify({ type: 'session', message: { requestId: m.requestId, ...body } }));
+      if (m.type === 'list_agents_request')
+        reply({ type: 'list_agents_response', payload: { agents: [{ ...agent }] } });
+      else if (m.type === 'list_provider_models')
+        reply({
+          type: 'list_provider_models_response',
+          provider: m.provider,
+          models: [
+            {
+              id: 'claude-opus-5-5',
+              label: 'Claude Opus 5.5',
+              provider: 'anthropic',
+              reasoning: true,
+              thinkingLevels: ['off', 'low', 'high'],
+            },
+            { id: 'auto', label: 'auto', provider: 'cfrproxy', reasoning: false },
+          ],
+        });
+      else if (m.type === 'agent_set_model_request') {
+        agent.model = m.modelId;
+        agent.modelProvider = m.provider;
+        reply({ type: 'agent_set_model_response', payload: { id: m.modelId } });
+      } else if (m.type === 'agent_set_thinking_request') {
+        agent.thinkingLevel = m.level;
+        reply({ type: 'agent_set_thinking_response', payload: { agentId: 'a1', level: m.level } });
+      }
+    });
+  });
+  const client = new PiStudioClient(`ws://127.0.0.1:${port}`);
+  const adapter = new PiStudioAdapter(
+    client,
+    'a1',
+    async () => {},
+    () => [],
+  );
+  const s = { nativeSessionId: 'a1' } as any;
+  try {
+    assert.ok(adapter.capabilities.changeModel);
+    const before = await adapter.models(s);
+    assert.deepEqual(before.current, { provider: 'randy', model: 'randy/qengine' });
+    assert.deepEqual(
+      before.groups.map((g) => [g.id, g.models.map((m) => m.id)]),
+      [
+        ['anthropic', ['claude-opus-5-5']],
+        ['cfrproxy', ['auto']],
+        ['randy', ['randy/qengine']],
+      ],
+    );
+    assert.deepEqual(before.groups[0].models[0].reasoningEfforts, ['off', 'low', 'high']);
+    assert.equal(before.groups[1].models[0].reasoningEfforts, undefined);
+    await assert.rejects(
+      adapter.setModel(s, {
+        provider: 'anthropic',
+        model: 'claude-opus-5-5',
+        reasoningEffort: 'max',
+      }),
+      /available pi model/,
+    );
+    const after = await adapter.setModel(s, {
+      provider: 'anthropic',
+      model: 'claude-opus-5-5',
+      reasoningEffort: 'high',
+    });
+    assert.deepEqual(after.current, {
+      provider: 'anthropic',
+      model: 'claude-opus-5-5',
+      reasoningEffort: 'high',
+    });
+    // Thinking-only change does not re-send the model.
+    const n = calls.filter((c) => c.type === 'agent_set_model_request').length;
+    await adapter.setModel(s, {
+      provider: 'anthropic',
+      model: 'claude-opus-5-5',
+      reasoningEffort: 'low',
+    });
+    assert.equal(calls.filter((c) => c.type === 'agent_set_model_request').length, n);
+    assert.equal(agent.thinkingLevel, 'low');
+  } finally {
+    client.close();
+    for (const c of wss.clients) c.terminate();
+    await new Promise((r) => wss.close(r));
+  }
+});

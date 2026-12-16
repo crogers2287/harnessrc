@@ -75,6 +75,7 @@ export class PiStudioHost {
         this.adapters.get(id)?.setStatus(agent.status);
         this.saveStatus(id, agentId, agent.status);
       } else if (!id) void this.refresh();
+      if (id && typeof agent.model === 'string') this.saveModel(id, agent.model);
     } else if (m.type === 'agent_ui_request') {
       const r = m.payload ?? m;
       if (r.requestId && r.agentId)
@@ -91,6 +92,13 @@ export class PiStudioHost {
     } else if (['agent_archived', 'agent_deleted', 'agent_created'].includes(m.type)) {
       void this.refresh();
     }
+  }
+  private saveModel(id: string, model: string) {
+    const s = this.store.sessions().find((x) => x.id === id);
+    if (!s || s.model === model) return;
+    s.model = model;
+    s.modelUpdatedAt = new Date().toISOString();
+    this.store.saveSession(s);
   }
   private saveStatus(id: string, agentId: string, status: string) {
     const s = this.store.sessions().find((x) => x.id === id);
