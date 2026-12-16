@@ -250,3 +250,4 @@ Request: "add a button that lets us run /compact instantly, basically it will en
   - Live run from fred: all 6 cards ok. Claude weekly 20%; Codex weekly 34% (prolite); CC Budget Pro and CC Budget windows and credits; DeepSeek $99.72; zcode 5-hour and weekly credits (lite).
   - typecheck/eslint/prettier clean. New `provider-usage.test.ts`: six-provider parse, a test that no secret appears in the output and each key goes only to its own host, per-card errors (401, reshaped JSON, non-JSON, missing files), cache timing. `npm test` 279/279.
   - workbench-shell e2e 3/3, including the new Usage popover test (the mock uses fixture cards and never calls real providers).
+  - Deployed ae98284: health 200; unauthenticated /api/provider-usage → 401; node_modules is a real directory; no errors in the journal; rollback target 02a57cf.
