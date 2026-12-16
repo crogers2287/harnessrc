@@ -254,14 +254,14 @@ Request: "add a button that lets us run /compact instantly, basically it will en
 
 ## REQ-026 — Android parity with REQ-020..025 and in-app auto-update (2026-12-16)
 - Request (main session brief): bring the native app to parity with the web changes REQ-020..025, and add auto-update. Gateway endpoints, build-script publish, a PackageInstaller install, never downgrade. Work in the `feat/android-parity` worktree only; no deploy.
-- Design, app parity (0.1.43, versionCode 44):
+- Design, app parity (first built as 0.1.43 / code 44; shipped as 0.1.52 / code 53, see the merge stamp below):
   - REQ-020: a long-press on a session row opens an anchored `SessionRowMenu` with 48dp items: restart, Switch provider, Rename, Pin, Hide, Stop turn. Stop turn opens the confirm dialog directly, with no full-height sheet.
   - REQ-021: Quick restart posts `/relaunch {requestId}` and reuses the ID after a failure. "Restart with new settings…" seeds the launch draft (`resumeHarness`, `resume`, `resumeOn`). The launch form adds "Continue the previous conversation".
   - REQ-022: the relaunch and swap bodies match the web's fields.
   - REQ-023: the composer is one 14dp row that never wraps; pills shrink and ellipsize; Send/Stop is a 34dp round icon. Every other radius is 6dp (`Theme.kt` Shapes).
   - REQ-024: a top-bar Usage icon opens an anchored popover of `/api/provider-usage` cards. `refresh=1` on open. Bars use warn ≥70 and high ≥90. Cards show resets-in, balances, a per-card error and "Updated".
   - REQ-025: `Pickers.kt` `ChoiceField` is an anchored searchable dropdown; Model accepts a custom ID. The composer model, policy and mode menus are anchored.
-  - Platform gap: the web one-tap Compact (`/compact-now`) is not on Android; `/compact` stays in Quick shortcuts.
+  - Compact: one-tap Compact came in with the merge (REQ-012, 0.1.48) and sits as a pill in the composer context row.
 - Design, auto-update:
   - Gateway: `androidDir` config, defaulting to `dataDir/android`.
   - `GET /api/android/latest` returns `{versionCode, versionName, sha256, size, url}`, or 404 when nothing is published or the manifest is legacy. `/api/android/apk` is `no-store`.
@@ -283,3 +283,58 @@ Request: "add a button that lets us run /compact instantly, basically it will en
   - `scripts/build-android.py` assembleRelease passes; `apksigner verify` OK. The badging shows code 44 and `REQUEST_INSTALL_PACKAGES`.
   - A scratch-dir `--publish` twice: 44, then auto-bumped to 45 (the gradle file was restored to 44).
   - Disposable emulator (emulator-5590, `-read-only -wipe-data`, fixture MockWebServer): the new instrumentation `parityUsageMenuAndComposerPickersRenderAnchored` passes. The screenshots show the single-row composer with the round Stop, the anchored usage popover and the anchored model menu.
+- 2026-12-16 "App not installed" on the user's Pixel: the phone had 0.1.51 (code 52) from the unmerged `fix/android-stuck-steer` chat uploads, so code 44 was a downgrade. Fix: merged `fix/android-stuck-steer` (0.1.45–0.1.51: Workbench theme, fluid motion, team board, Compact, terminal prompts) into this branch and shipped as 0.1.52 (code 53).
+  - Conflicts: build.gradle.kts (code 53), Theme.kt (their Workbench theme, shapes set to 6dp/REQ-023), Screens.kt (ours; pickers stay in Pickers.kt), ComposerStatus.kt (ours plus their Compact pill), RelayApp.kt (their session rows and top bar plus Usage, row menu, update banner; REQ-023 composer row with their send spring), timeline.md (both).
+  - Verify: compileDebugKotlin; `:app:testDebugUnitTest` 93/93 (GalleryTest compiles again after the merge); lintDebug 0 errors; `npm run typecheck`, `npm run lint`, `npm test` 280/280; disposable emulator-5590 (`-read-only -wipe-data`) parity instrumentation test OK (1 test), screenshots composer/usage/model menu inspected; emulator killed.
+  - Note: `build-android.py --publish` bumps from the published release.json (still code 43); chat-only uploads (codes 44–52) are invisible to it, so pass the code explicitly or publish once from 53.
+
+### REQ-008 — Android app as fluid as Pimote — 2026-12-11
+
+**Request:** make the Relay Android app feel as responsive and fluid as Pimote (steps A–H: off-main
+reduction, recomposition, Markdown, auto-scroll, polling/lifecycle/drafts, motion, dependency bumps,
+0.1.45); then port Pimote's tool-call/reasoning/activity presentation (step I).
+
+**Resolution:** branch `feat/android-fluid`, one commit per step; see docs/ANDROID.md 0.1.45.
+
+**Verification:** `testDebugUnitTest lintDebug assembleDebug compileDebugAndroidTestKotlin` pass per
+step (unit tests 53 → 76, lint warnings only). Emulator check pending (reviewer).
+
+### REQ-007 — Android app looks like the web Workbench — 2026-12-08
+
+**Request:** "works great, but i need it to look and feel like the new webapp as well" (after installing 0.1.43).
+
+**Resolution:** Android 0.1.44 adopts the web `--wb-*` tokens (Theme.kt), flat 3px shapes, the web top bar,
+tabs, session header, Projects-style drawer, ruled user messages and the bordered composer with a blue Send.
+Accent picker removed; system bar icons follow the app theme; first-run Connect contrast fixed.
+
+**Verification:** emulator screenshots (dark + light) of chat, drawer, palette, Workbench sheet, terminal,
+New session, details, settings; `testDebugUnitTest` 53/53; `lintDebug` clean; signed release 0.1.44
+(versionCode 45) sha256 aa6a7a2c8b73ea201bab70c53189610fa30bae00f15ddf40ae16b0bc4405f047.
+
+### REQ-006 — Image gallery, paste, panels, and Workbench in the Android app — 2026-12-08
+**Request:** "fix the image display and turn it into more of a gallery … slide through prior images … pinch to zoom … create a full plan of spec, validators … give them to a 1 million context Qwen 4 endpoint on Randy … build it into [the Android app] … look and function like what we just built"; later "we also cant see the chat if the terminal is open, these windows should be collapsable … drag to rearrange", "we dont need the moving panels on mobile mode, just desktop", "please continue until the android apk is complete".
+**Status:** ✅ DONE (APK 0.1.43 built; physical-phone check pending)
+- Spec + reviewer-owned tests per phase in docs/specs/gallery-android/ (P1–P6, W2); progress in PROGRESS.md. Qwen (cfrproxy/randy/qengine via opencode) built each piece as narrow one-file tasks in separate worktrees; reviewer fixes listed per task.
+- Web, deployed: gallery bcc3a43; paste diagnostics, readable steer bubble, composer above terminal fe7598d; desktop-only panels (minimize/maximize/resize/dock right, explorer width, dock collapse, tab reorder) f4b934e.
+- Android 0.1.43 (code 44): gallery, project explorer, open tabs, status bar, palette, workbench sheet/side pane, session-bound terminal, workspace cleanup. Unit 53/53, lint, debug + signed release builds.
+- Emulator verification: fixture gateway (UI/error paths) and a staging gateway on an online-backup DB copy (:4095): pegfall vs agentivr shells separate, `sleep 900 &` survived 3 switches and hide/reopen, agent panes got no input, 6/6 switches connected; cleanup refusals shown verbatim. Staging stopped; its 3 relay-shell tabs closed; production unchanged.
+- Open: paste failure on the user's phone (diagnostics deployed, awaiting screenshot); physical-device, tablet, landscape and font-scale checks; a successful archive and Files upload on a files-enabled host from Android.
+
+### REQ-009 — Android: running tool panel hid the last message (2026-12-11)
+- Request: while a tool runs, the bottom "working" panel showed a full tool card (command, "No tool result received yet", Stop current turn) that could not be collapsed and covered the last message.
+- Fix (0.1.46, versionCode 47): the panel is now a single status line ("Running … · 0:35"). The running tool already appears inline in the conversation with its own running state and tap-to-open details, so the duplicate card is gone. The duplicate "Stop current turn" button is gone too (the composer's Stop remains). Live terminal output and the long-running hint are behind a tap on the status line.
+- Verified: emulator against real pi-studio via a throwaway test gateway; `sleep 60` tool call showed the previous reply, the user message and the inline running card with the panel at one line. Unit tests, lint and release build pass; same signing certificate.
+
+### REQ-010 — Android: watch agent teams, agents and swarms (2026-12-13)
+Request: "can we make our app work better with agent teams, agents, and swarms? id like to be able to watch the teams work". Gateway + web side shipped from feat/agent-teams (releases bf90f2f → faf0ee4 → e1aa009).
+- `TeamBoard.kt`: Board (team / workflow-phase / sub-agent groups; colour stripe, pulsing status dot honouring Remove animations, last tool call, model, age, watch eye), Watch (HorizontalPager of live tails, position dots, Open / stop watching), Messages (newest first, coloured names open the agent). Polls 2 s while any agent works, else 5 s.
+- Sub-agent screen and Workbench Agents tab open the board; chat header shows "· M working" and an Agents link; conversation picker links to the board. `AgentConversation(compact = true)` for tails.
+- Verified: TeamBoardTest 3/3 + full unit suite, lint 0 errors, signed release 0.1.47 (versionCode 48, cert fc94e5e9…). Emulator (debug build) against an isolated staging gateway (release e1aa009, DB copy with devices cleared, :4096 via cookie proxy :4200, fred host only): real 6-teammate probe team shown with correct names, colours, Ended status, last actions; Watch pager and 32-message feed correct. Staging, proxy and DB copy removed afterwards. Evidence: docs/evidence/agent-teams/android-*.png.
+
+### REQ-012 — Android: Compact button (2026-12-13)
+- "Compact" in the composer's native-settings row (beside tokens), shown only when the gateway's command catalog for the session includes `compact`; calls `POST /api/sessions/:id/compact-now` (gateway d0ab737) with a saved idempotent request (`compact:<server>:<session>`), shows "Compacting…" and the result notice. Accessibility label says whether it will stop the turn first.
+- Verified: unit, lint 0 errors, signed 0.1.48 (versionCode 49, cert fc94e5e9…). Emulator (debug) via isolated staging (DB copy) on the throwaway Claude session: tapped Compact mid-turn at 19:08:58 → "Turn stopped. Compacting the context now." → `compact_boundary` written by 19:09:34. Staging/proxy/DB copy removed. Evidence docs/evidence/agent-teams/android-compact.png.
+
+### REQ-014 — Android: terminal-only prompt card (2026-12-14)
+- Pairs with gateway `GET /api/sessions/:id/terminal-prompt` (harnessrc-pistudio branch feat/terminal-prompt). When the selected session is `blocked`, `herdr-cli` and has no open interaction, `TerminalPromptCard` (TerminalPrompt.kt) sits above the composer: "Waiting on a prompt in the terminal", the read-only screen in a monospace block (vertical + horizontal scroll, pinned to the bottom, refreshed every 3 s while the app is started), the hint "Press Esc, then send your answer as a normal message." and an "Esc (cancel prompt)" button using the existing `/esc` command (draft preserved). A 404 or failure hides the card.
+- Version 0.1.49 (versionCode 50).

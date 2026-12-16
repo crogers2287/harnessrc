@@ -130,6 +130,14 @@ fun ComposerContextRow(vm: RelayModel, st: ComposerStatusState) {
                 }
             }
         }
+        if (session.data.optBoolean("connected") && "compact" in vm.nativeCommands) {
+            Spacer(Modifier.width(4.dp))
+            ComposerPill(
+                if (vm.compacting) "Compacting…" else "Compact",
+                if (session.data.str("status") in setOf("working", "blocked")) "Compact: stop the turn and run /compact now" else "Compact: run /compact now",
+                enabled = !vm.compacting,
+            ) { vm.compactNow() }
+        }
         Spacer(Modifier.width(8.dp))
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f, fill = false)) {

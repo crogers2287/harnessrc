@@ -160,53 +160,8 @@ fun hasNativeEcho(outgoing: JSONObject, events: List<ChatEvent>): Boolean {
     }
 }
 
-fun conversationRows(events: List<ChatEvent>): List<ChatEvent> {
-    val complete =
-        events
-            .filter { it.kind == "assistant.message" && it.item.isNotBlank() }
-            .map { it.item }
-            .toSet()
-    val deltas = linkedMapOf<String, ChatEvent>()
-    val output = mutableListOf<ChatEvent>()
-    events.forEach { event ->
-        if (event.kind == "assistant.delta") {
-            if (event.item !in complete) {
-                val key = event.item.ifBlank { event.data.str("turnId", event.id) }
-                val old = deltas[key]
-                val combined =
-                    JSONObject(event.data.toString())
-                        .put(
-                            "data",
-                            JSONObject(event.body.toString())
-                                .put("text", (old?.text ?: "") + event.text),
-                        )
-                deltas[key] =
-                    ChatEvent(
-                        combined
-                            .put("id", old?.id ?: event.id)
-                            .put("sequence", old?.sequence ?: event.sequence)
-                    )
-            }
-        } else if (
-            event.kind in
-                setOf(
-                    "user.message",
-                    "assistant.message",
-                    "reasoning.summary",
-                    "tool.invocation",
-                    "tool.output",
-                    "tool.completion",
-                    "file.change",
-                    "artifact.created",
-                    "diff",
-                    "plan",
-                    "turn.failed",
-                )
-        )
-            output.add(event)
-    }
-    return (output + deltas.values).sortedBy { it.sequence }
-}
+/** Visible rows with each streamed reply folded into one event; linear in the event count. */
+fun conversationRows(events: List<ChatEvent>): List<ChatEvent> = conversationRowEvents(events)
 
 fun displayText(value: String): String {
     var text = value.replace(Regex("\\n?\\[Relay request [a-f0-9-]+]"), "")
@@ -338,19 +293,7 @@ fun groupConversationActivity(rows: List<ChatEvent>): List<List<ChatEvent>> {
 /** Mirror native invocation identity; never let a parallel result close another tool. */
 fun activeToolCalls(events: List<ChatEvent>): List<ChatEvent> {
     val active = mutableListOf<ChatEvent>()
-    fun identity(e: ChatEvent) = listOf("toolCallId", "toolId", "callId").firstNotNullOfOrNull { e.body.str(it).takeIf { v -> v.isNotBlank() } }
-    for (event in events) {
-        when (event.kind) {
-            "turn.started", "turn.completed", "turn.failed" -> active.clear()
-            "tool.invocation" -> active.add(event)
-            "tool.output", "tool.completion" -> {
-                val id = identity(event)
-                var index = if (id == null) -1 else active.indexOfFirst { identity(it) == id }
-                if (index < 0 && active.size == 1 && identity(active[0]) == null) index = 0
-                if (index >= 0) active.removeAt(index)
-            }
-        }
-    }
+    events.forEach { stepActive(active, it) }
     return active
 }
 
