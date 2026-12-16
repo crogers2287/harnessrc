@@ -286,3 +286,4 @@ Request: "add a button that lets us run /compact instantly, basically it will en
     - The sticky header is opaque while scrolling (list top padding removed).
     - New session works on desktop (click) and on Pixel 7 (tap): the search is focused, Default is pinned first, and a pick sets the value.
   - workbench-shell and mobile e2e: 63 passed; the same 8 baseline failures.
+  - Deployed ccc98d1: health 200; node_modules is a real directory; the shipped CSS contains `select-menu-search`; rollback target 685e31f.
