@@ -349,11 +349,15 @@ fun QuestionCard(vm: RelayModel, request: JSONObject) {
 }
 
 @Composable
-fun SessionActions(vm: RelayModel, session: Session, close: () -> Unit) {
+fun SessionActions(vm: RelayModel, session: Session, initial: String = "", close: () -> Unit) {
     var name by remember { mutableStateOf(session.title) }
-    var interrupt by remember { mutableStateOf(false) }
-    var swapping by remember { mutableStateOf(false) }
-    ModalBottomSheet(onDismissRequest = close) {
+    var interrupt by remember { mutableStateOf(initial == "interrupt") }
+    var swapping by remember { mutableStateOf(initial == "swap") }
+    val restart = remember(session.id) { RestartState() }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    // The long-press menu's "Stop current turn" needs only the confirmation, not the sheet.
+    if (initial != "interrupt") ModalBottomSheet(onDismissRequest = close) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp).navigationBarsPadding().imePadding(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -362,6 +366,17 @@ fun SessionActions(vm: RelayModel, session: Session, close: () -> Unit) {
             if (swapping) {
                 ProviderSwapForm(vm, session, close)
             } else {
+            if (session.restartable) {
+                Button(onClick = { scope.launch { if (quickRestart(vm, session, restart)) close() } },
+                    enabled = !restart.busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text(if (restart.busy) "Restarting…" else "Quick restart")
+                }
+                OutlinedButton(onClick = { close(); restartWithSettings(vm, context, session) },
+                    enabled = !restart.busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text("Restart with new settings…")
+                }
+                if (restart.note.isNotBlank()) Text(restart.note, color = MaterialTheme.colorScheme.error)
+            }
             OutlinedButton(onClick = { swapping = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Swap provider") }
             OutlinedTextField(
                 name,
@@ -426,7 +441,7 @@ fun SessionActions(vm: RelayModel, session: Session, close: () -> Unit) {
     }
     if (interrupt)
         AlertDialog(
-            onDismissRequest = { interrupt = false },
+            onDismissRequest = { interrupt = false; if (initial == "interrupt") close() },
             title = { Text("Stop the active turn?") },
             text = {
                 Text("This interrupts the agent's current work. The Herdr session remains open.")
@@ -447,7 +462,7 @@ fun SessionActions(vm: RelayModel, session: Session, close: () -> Unit) {
                     Text("Stop turn")
                 }
             },
-            dismissButton = { TextButton(onClick = { interrupt = false }) { Text("Keep working") } },
+            dismissButton = { TextButton(onClick = { interrupt = false; if (initial == "interrupt") close() }) { Text("Keep working") } },
         )
 }
 
@@ -528,6 +543,15 @@ fun SettingsScreen(vm: RelayModel, back: () -> Unit) {
             "Relay Android ${BuildConfig.VERSION_NAME}",
             style = MaterialTheme.typography.labelMedium,
         )
+        val updateScope = rememberCoroutineScope()
+        val updateContext = LocalContext.current
+        OutlinedButton(
+            onClick = { updateScope.launch { AppUpdater.check(vm, updateContext.applicationContext, manual = true) } },
+            enabled = !AppUpdater.checking,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text(if (AppUpdater.checking) "Checking for updates…" else "Check for updates") }
+        if (AppUpdater.status.isNotBlank())
+            Text(AppUpdater.status, color = if (AppUpdater.failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -699,73 +723,6 @@ fun DetailsScreen(vm: RelayModel, openTasks: () -> Unit = {}, openSubagents: () 
             dismissButton = { TextButton(onClick = { permissionChoice = null }) { Text("Cancel") } },
         )
     }
-}
-
-@Composable
-fun ChoiceField(
-    label: String,
-    options: List<JSONObject>,
-    selected: String,
-    onSelect: (String) -> Unit,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    Column {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        OutlinedButton(
-            onClick = { expanded = true },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-            shape = RoundedCornerShape(14.dp),
-        ) {
-            Text(
-                options.find { it.str("id") == selected }?.str("name")
-                    ?: "Choose ${label.lowercase()}",
-                Modifier.weight(1f),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Icon(Icons.Outlined.ExpandMore, null)
-        }
-    }
-    if (expanded)
-        ModalBottomSheet(onDismissRequest = { expanded = false }) {
-            var query by remember { mutableStateOf("") }
-            Text(
-                label,
-                Modifier.padding(horizontal = 24.dp),
-                style = MaterialTheme.typography.titleLarge,
-            )
-            OutlinedTextField(
-                query,
-                { query = it },
-                label = { Text("Search") },
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-            )
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 460.dp).navigationBarsPadding()) {
-                items(
-                    options.filter { (it.str("name") + it.str("id")).contains(query, true) },
-                    key = { it.str("id") },
-                ) { option ->
-                    ListItem(
-                        headlineContent = { Text(option.str("name")) },
-                        supportingContent = {
-                            option.str("description").takeIf { it.isNotBlank() }?.let { Text(it) }
-                        },
-                        trailingContent = {
-                            if (option.str("id") == selected) Icon(Icons.Outlined.Check, null)
-                        },
-                        modifier =
-                            Modifier.clickable(enabled = !option.optBoolean("unavailable")) {
-                                onSelect(option.str("id"))
-                                expanded = false
-                            },
-                    )
-                }
-            }
-        }
 }
 
 @Composable
@@ -959,8 +916,11 @@ fun LaunchScreen(vm: RelayModel, showSessions: () -> Unit = {}, back: () -> Unit
     var name by rememberSaveable { mutableStateOf(pendingLaunch.str("name").ifBlank { draft.str("name") }) }
     var prompt by rememberSaveable { mutableStateOf(pendingLaunch.str("prompt").ifBlank { draft.str("prompt") }) }
     var requestId by rememberSaveable {
-        mutableStateOf(pendingLaunch.str("requestId").ifBlank { UUID.randomUUID().toString() })
+        mutableStateOf(pendingLaunch.str("requestId").ifBlank { draft.str("requestId").ifBlank { UUID.randomUUID().toString() } })
     }
+    val resumeHarness = draft.str("resumeHarness")
+    val resumeId = draft.str("resume")
+    var resumeOn by rememberSaveable { mutableStateOf(draft.optBoolean("resumeOn")) }
     var receipt by remember { mutableStateOf<JSONObject?>(null) }
     var uncertain by rememberSaveable {
         mutableStateOf(pendingLaunch.str("requestId").isNotBlank())
@@ -972,11 +932,16 @@ fun LaunchScreen(vm: RelayModel, showSessions: () -> Unit = {}, back: () -> Unit
     LaunchedEffect(Unit) {
         runCatching {
                 profiles = vm.api.api("/api/launch/profiles").rows("profiles")
-                if (profileId.isBlank()) profileId = profiles.firstOrNull()?.str("id") ?: ""
+                // "Restart with new settings" prefers a connected agent of the old harness.
+                if (profileId.isBlank())
+                    profileId = (profiles.find { it.str("harness") == resumeHarness && it.optBoolean("connected") }
+                        ?: profiles.firstOrNull())?.str("id") ?: ""
             }
             .onFailure { error = it.message ?: "Could not load launch profiles" }
     }
     val profile = profiles.find { it.str("id") == profileId }
+    val canResume = resumeId.isNotBlank() && profile?.str("harness") == resumeHarness
+    val resuming = canResume && resumeOn
     LaunchedEffect(receipt?.str("terminalId"), vm.sessions) {
         receipt?.let { r ->
             vm.sessions
@@ -1074,16 +1039,10 @@ fun LaunchScreen(vm: RelayModel, showSessions: () -> Unit = {}, back: () -> Unit
                     "Model",
                     profile.rows("models"),
                     model.ifBlank { profile.str("defaultModel") },
+                    allowCustom = profile.optBoolean("allowCustomModel"),
                 ) {
                     model = it
                 }
-                if (profile.optBoolean("allowCustomModel"))
-                    OutlinedTextField(
-                        model,
-                        { model = it },
-                        label = { Text("Custom model (optional)") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
                 OutlinedTextField(
                     cwd,
                     { cwd = it },
@@ -1122,15 +1081,19 @@ fun LaunchScreen(vm: RelayModel, showSessions: () -> Unit = {}, back: () -> Unit
                     label = { Text("Session name (optional)") },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (canResume) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = resumeOn, onCheckedChange = { resumeOn = it })
+                    Text("Continue the previous conversation")
+                }
                 OutlinedTextField(
                     prompt,
                     { prompt = it },
-                    label = { Text("First instruction") },
+                    label = { Text(if (resuming) "First instruction (optional)" else "First instruction") },
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 3,
                 )
                 Button(
-                    enabled = cwd.startsWith('/') && profile.optBoolean("connected") && !starting && !creating && prompt.isNotBlank() && (permission.isBlank() || permissionConfirmed),
+                    enabled = cwd.startsWith('/') && profile.optBoolean("connected") && !starting && !creating && (resuming || prompt.isNotBlank()) && (permission.isBlank() || permissionConfirmed),
                     onClick = {
                         starting = true
                         error = ""
@@ -1145,6 +1108,7 @@ fun LaunchScreen(vm: RelayModel, showSessions: () -> Unit = {}, back: () -> Unit
                                         "permission" to permission.takeIf { it.isNotBlank() },
                                         "permissionConfirmed" to permissionConfirmed,
                                         "prompt" to prompt,
+                                        "resume" to resumeId.takeIf { resuming },
                                         "agentPreset" to
                                             preset
                                                 .ifBlank { profile.str("defaultAgentPreset") }

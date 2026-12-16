@@ -7,6 +7,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.*
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     val model: RelayModel by viewModels()
@@ -76,6 +78,8 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         model.start()
         RelayNotifications.sync(this)
+        // Self-update: always on first start, then at most every 30 minutes on resume.
+        if (model.configured) lifecycleScope.launch { AppUpdater.checkThrottled(model, applicationContext) }
     }
 
     override fun onStop() {

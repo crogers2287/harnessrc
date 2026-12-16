@@ -1,11 +1,13 @@
 package pro.skinnyc.relay
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 private val Light =
@@ -66,6 +68,12 @@ fun RelayTheme(mode: String = "system", accent: String = "teal", content: @Compo
     )
     MaterialTheme(
         colorScheme = scheme,
+        // Web parity (REQ-023): 6dp general radius for menus, fields and chips.
+        shapes = Shapes(
+            extraSmall = RoundedCornerShape(6.dp),
+            small = RoundedCornerShape(6.dp),
+            medium = RoundedCornerShape(6.dp),
+        ),
         typography =
             Typography(
                 bodyLarge =

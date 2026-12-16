@@ -22,6 +22,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -120,6 +121,8 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
         }
     }
     var rowActions by remember { mutableStateOf<Session?>(null) }
+    var rowSheetMode by remember { mutableStateOf("") }
+    var rowMenu by remember { mutableStateOf<String?>(null) }
     var confirmShare by remember(shared) { mutableStateOf(shared != null) }
     val context = LocalContext.current
     BackHandler(enabled = screen.isNotEmpty()) { screen = "" }
@@ -268,7 +271,7 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
                                         screen = ""
                                         scope.launch { drawer.close() }
                                     },
-                                    onLongClick = { rowActions = s },
+                                    onLongClick = { rowMenu = s.id },
                                 )
                                 .padding(horizontal = 14.dp, vertical = 10.dp)
                         ) {
@@ -281,6 +284,8 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 if (s.pending > 0) Badge { Text("${s.pending}") }
+                                // Anchored to the row: a small menu instead of a full-height sheet.
+                                Box { SessionRowMenu(vm, s, rowMenu == s.id, { rowMenu = null }) { mode -> rowSheetMode = mode; rowActions = s } }
                             }
                             Text(
                                 listOf(s.agent, s.profile, s.data.str("hostId"))
@@ -396,6 +401,7 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
+                                ProviderUsageButton(vm)
                                 ActionIcon(Icons.Outlined.Checklist, "Agent tasks") {
                                     screen = "tasks"
                                 }
@@ -442,6 +448,7 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
                         else conversationState.SaveableStateProvider("${vm.selected}:parent:$conversationActivity") { Chat(vm, Modifier.weight(1f), conversationActivity) }
                         if (vm.error.isNotBlank())
                             ErrorNotice(vm.error, onDismiss = { vm.error = "" })
+                        UpdateBanner()
                         if (vm.session != null && conversationAgent.isEmpty()) {
                             AnswerTray(vm) { screen = "questions" }
                             Composer(vm)
@@ -453,7 +460,7 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
     if (helperOpen) HelperDrawer(vm, openSession = { id -> vm.choose(id); helperOpen = false; screen = "questions" }) { helperOpen = false }
     }
     if (vm.preparingDownload) AlertDialog(onDismissRequest = vm::cancelDownloadPreparation, title = { Text("Preparing download") }, text = { LinearProgressIndicator(Modifier.fillMaxWidth()) }, confirmButton = {}, dismissButton = { TextButton(onClick = vm::cancelDownloadPreparation) { Text("Cancel") } })
-    rowActions?.let { s -> SessionActions(vm, vm.sessions.find { it.id == s.id } ?: s) { rowActions = null } }
+    rowActions?.let { s -> SessionActions(vm, vm.sessions.find { it.id == s.id } ?: s, rowSheetMode) { rowActions = null; rowSheetMode = "" } }
     if (confirmShare && shared != null)
         AlertDialog(
             onDismissRequest = {
@@ -1050,9 +1057,12 @@ fun Composer(vm: RelayModel) {
             live.tick()
         }
     }
+    val status = rememberComposerStatus(vm)
+    Column(Modifier.fillMaxWidth()) {
+    status?.let { ComposerContextRow(vm, it) }
     Surface(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-        shape = RoundedCornerShape(26.dp),
+        Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
@@ -1232,34 +1242,35 @@ fun Composer(vm: RelayModel) {
                         )
                     }
                 }
-                Box(Modifier.weight(1f)) {
-                    TextButton(onClick = { modeMenu = true }, enabled = modes.isNotEmpty()) {
-                        Text(
+                // One row that never wraps: the pills shrink and ellipsize (web REQ-023).
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    status?.let { ComposerModelPills(vm, it) }
+                    Spacer(Modifier.width(4.dp))
+                    Box(Modifier.weight(1f, fill = false)) {
+                        ComposerPill(
                             when (mode) {
                                 "steer" -> "Steer"
                                 "queue" -> "Queue"
                                 else -> "Send"
-                            }
-                        )
-                        Icon(Icons.Outlined.ExpandMore, null, Modifier.size(18.dp))
-                    }
-                    DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
-                        modes.forEach { value ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        when (value) {
-                                            "steer" -> "Steer active turn"
-                                            "queue" -> "Queue for later"
-                                            else -> "Send message"
-                                        }
-                                    )
-                                },
-                                onClick = {
+                            },
+                            "Delivery mode",
+                            enabled = modes.isNotEmpty(),
+                        ) { modeMenu = true }
+                        DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
+                            modes.forEach { value ->
+                                ChoiceMenuItem(
+                                    when (value) {
+                                        "steer" -> "Steer active turn"
+                                        "queue" -> "Queue for later"
+                                        else -> "Send message"
+                                    },
+                                    "",
+                                    value == mode,
+                                ) {
                                     chosenMode = value
                                     modeMenu = false
-                                },
-                            )
+                                }
+                            }
                         }
                     }
                 }
@@ -1290,19 +1301,21 @@ fun Composer(vm: RelayModel) {
                             vm.uploading == 0 &&
                             (vm.draft.isNotBlank() || vm.attachments.isNotEmpty()) &&
                             vm.outgoing?.str("state") != "uncertain",
-                    modifier = Modifier.size(48.dp),
+                    // 34dp round icon button; Material keeps the 48dp touch target around it.
+                    modifier = Modifier.padding(start = 4.dp).size(34.dp),
+                    shape = CircleShape,
                 ) {
                     if (vm.sending)
-                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                     else
                         Icon(
-                            if (showStop) Icons.Outlined.Stop else Icons.Outlined.ArrowUpward,
+                            if (showStop) Icons.Filled.Stop else Icons.Outlined.ArrowUpward,
                             if (showStop) "Stop turn" else "${mode.replaceFirstChar { it.uppercase() }} instruction",
+                            Modifier.size(if (showStop) 16.dp else 20.dp),
                         )
                 }
             }
 
-            ComposerStatus(vm)
             if (vm.commandNotice.isNotBlank()) Text(vm.commandNotice, Modifier.padding(horizontal = 6.dp, vertical = 6.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (vm.voiceOriginal.isNotBlank()) {
                 var showOriginal by remember(vm.voiceOriginal) { mutableStateOf(false) }
@@ -1335,5 +1348,6 @@ fun Composer(vm: RelayModel) {
                     style = MaterialTheme.typography.labelSmall,
                 )
         }
+    }
     }
 }

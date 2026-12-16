@@ -102,9 +102,7 @@ fun HelperDrawer(main: RelayModel, openSession: (String) -> Unit, close: () -> U
                             else {
                                 if (!busy && pending.isBlank()) {
                                     ChoiceField("Connection", profiles.map { json("id" to it.str("id"), "name" to "${it.str("label")} · ${it.str("provider")}") }, profile?.str("id").orEmpty()) { profileId = it; model = "" }
-                                    ChoiceField("Model", profile?.rows("models").orEmpty(), chosenModel) { model = it }
-                                    if (profile?.optBoolean("allowCustomModel") == true)
-                                        OutlinedTextField(chosenModel, { model = it }, label = { Text("Model ID") }, modifier = Modifier.fillMaxWidth())
+                                    ChoiceField("Model", profile?.rows("models").orEmpty(), chosenModel, allowCustom = profile?.optBoolean("allowCustomModel") == true) { model = it }
                                 }
                                 OutlinedTextField(prompt, { prompt = it; prefs.edit().putString(draftKey, it).apply() }, label = { Text("Message") }, minLines = 3, enabled = !busy && pending.isBlank(), modifier = Modifier.fillMaxWidth())
                                 Button(enabled = !busy && profile?.optBoolean("connected") == true && chosenModel.isNotBlank() && prompt.isNotBlank(), onClick = {
