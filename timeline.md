@@ -181,3 +181,18 @@ Request: "add a button that lets us run /compact instantly, basically it will en
 - Not done from Astra's list: declutter items beyond removing tabs (raw terminal text behind a toggle, merged header controls, token bar + Compact as one "78% context" chip, slimmer sidebar footer). Android unchanged.
 - Verified: typecheck, eslint, build; unit 269/269 (new claude-model.test.ts: live /model + /effort typed in order, no-op repeat, bad effort/model refused, busy and dirty-input refused with nothing typed, cfrproxy pinned → model refused + effort live; terminal-prompt parseActivity). E2E panels + workbench-shell 7/7 (tab test replaced by "sessions open from the sidebar without a tab strip"; phone helper opens the drawer when another chat reopened). mobile.spec 60/68, the 8 failures are the known baseline (Steer, voice ×2, notifications, close request, Stop, helper, goals). Fixture screenshots: no `.wb-tabs`, right-click menu visible (opacity 1), Model panel lists models + thinking levels for the Claude session.
 - Deployed bc4c8d9 to `~/.local/share/relay/releases/bc4c8d9`; relay.service active, `:4080/health` 200, adapters resolve inside the release. Rollback: `releases/1e118fd`.
+
+## REQ-020 — Small click menus instead of full-page pop-ups (2026-12-15)
+- Request (Relay c96c62bc): clicking Think opens a big "Thinking level" window in the top corner; Activity and similar buttons open giant panes. Wanted: simple small click menus that open where you click.
+- Follow-up (Relay b3ada900): menus had dead space and filled the screen; the browser Back button left the page instead of closing the menu.
+- Fix (desktop, fine pointer ≥768px; phones keep sheets):
+  - New `Popover.tsx`: `anchoredStyle` opens a menu above or below its button; `useBackToClose` pushes a history entry while a menu is open, so Back closes the menu and keeps the URL.
+  - Composer Think and model are one-click lists (`menuitemradio`, check mark). Thinking applies immediately; a model change restarts Claude Code and resumes.
+  - Usage panel and agents picker are anchored popovers.
+  - Header tasks icon opens a 400px popover (goal, plan, queued); ⋯ opens the right-click menu plus "Sub-agent conversations" and "All session details". Rename/switch forms are anchored, not full sheets.
+  - Activity: tool cards no longer have 24px+20px gaps between them; summaries are 32px.
+- Verify (2026-12-15):
+  - typecheck OK; eslint clean on the 5 touched TSX files; `npm test` passes.
+  - e2e 4187: workbench-shell 2/2, panels 5/6, mobile "composer exposes native token counters" passes.
+  - panels "sessions open from the sidebar without a tab strip" fails the same way at HEAD 3ad896d (checked in a clean worktree), so it is not caused by this change.
+  - Mock 4188 script: Think menu anchored above its button; Back with the menu open → 0 dialogs open and the same URL; outside click and Esc close the menus; ⋯ menu is 248px.

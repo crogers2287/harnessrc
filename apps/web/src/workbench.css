@@ -2787,3 +2787,14 @@ body {
     height: 44px;
   }
 }
+/* Consecutive tool rows read as one compact list, not cards separated by dead space. */
+.wb .wb-messages .tool-wrap {
+  padding: 0;
+}
+.wb .wb-messages > div:has(> .tool-wrap) + div:has(> .tool-wrap) {
+  margin-top: -23px;
+}
+.wb .wb-messages details.tool-card summary {
+  min-height: 32px;
+  padding: 6px 10px;
+}

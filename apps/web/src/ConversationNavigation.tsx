@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@harnessrc/client-sdk';
 import { Check, ChevronDown, GitBranch, MessageSquare, Users, X } from 'lucide-react';
+import { pointerMenu, useBackToClose } from './Popover.tsx';
 import type { Subagent, TeamFeedMessage } from '../../../packages/adapters/src/subagents.ts';
 
 export type AgentCatalog = {
@@ -58,6 +59,9 @@ export function ConversationNavigation({
   const dialog = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const [search, setSearch] = useState('');
+  const [at, setAt] = useState<DOMRect | null>(null);
+  const [open, setOpen] = useState(false);
+  useBackToClose(() => dialog.current?.close(), open);
   const choose = (id?: string) => {
     dialog.current?.close();
     select(id);
@@ -72,7 +76,9 @@ export function ConversationNavigation({
         aria-label={`Choose conversation: ${child?.name ?? (agentId ? 'Sub-agent' : 'Main conversation')}`}
         onClick={() => {
           setSearch('');
+          setAt(pointerMenu() ? (trigger.current?.getBoundingClientRect() ?? null) : null);
           dialog.current?.showModal();
+          setOpen(true);
         }}
       >
         {agentId ? (
@@ -108,9 +114,21 @@ export function ConversationNavigation({
       </nav>
       <dialog
         ref={dialog}
-        className="conversation-picker-dialog"
+        className={`conversation-picker-dialog${at ? ' as-popover' : ''}`}
+        style={
+          at
+            ? {
+                top: at.bottom + 6,
+                left: Math.max(8, Math.min(at.left, innerWidth - 368)),
+                maxHeight: innerHeight - at.bottom - 14,
+              }
+            : undefined
+        }
         aria-labelledby="conversation-picker-title"
-        onClose={() => trigger.current?.focus({ preventScroll: true })}
+        onClose={() => {
+          setOpen(false);
+          trigger.current?.focus({ preventScroll: true });
+        }}
         onClick={(e) => {
           if (e.target === dialog.current) dialog.current?.close();
         }}

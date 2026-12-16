@@ -5110,3 +5110,138 @@ dialog.session-action-sheet.as-menu {
   }
 }
 } /* @layer legacy */
+/* Composer controls on desktop: a small menu beside the control, no dimmed page. */
+dialog.native-settings-dialog.as-popover {
+  position: fixed;
+  margin: 0;
+  width: 300px;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px #0008;
+  overflow-y: auto;
+}
+.native-settings-dialog.as-popover::backdrop {
+  background: transparent;
+}
+.native-settings-dialog.as-popover .helper-heading {
+  padding: 8px 10px 4px;
+  border: 0;
+}
+.native-settings-dialog.as-popover .helper-heading h2 {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.native-settings-dialog.as-popover .helper-heading button {
+  display: none;
+}
+.native-settings-dialog.as-popover .native-settings-body {
+  padding: 4px 10px 10px;
+  max-height: none;
+  font-size: 0.875rem;
+}
+.native-settings-dialog.as-popover.is-list .native-settings-body {
+  padding: 0 4px 4px;
+}
+.menu-list {
+  display: flex;
+  flex-direction: column;
+}
+.menu-list .menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+.as-popover .menu-list .menu-item {
+  min-height: 32px;
+}
+.menu-list .menu-item:is(:hover, :focus-visible):not(:disabled) {
+  background: var(--soft);
+}
+.menu-list .menu-item[aria-checked='true'] {
+  font-weight: 600;
+}
+.menu-list .menu-heading {
+  margin: 6px 10px 2px;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.menu-list .menu-note {
+  margin: 6px 10px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+dialog.conversation-picker-dialog.as-popover {
+  position: fixed;
+  margin: 0;
+  width: 360px;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px #0008;
+}
+.conversation-picker-dialog.as-popover::backdrop {
+  background: transparent;
+}
+.conversation-picker-dialog.as-popover .picker-heading button {
+  display: none;
+}
+.conversation-picker-dialog.as-popover .picker-heading {
+  padding: 8px 12px 4px;
+}
+.conversation-picker-dialog.as-popover .picker-search input {
+  min-height: 34px;
+  padding: 6px 10px;
+  font-size: 0.875rem;
+}
+/* Small anchored menus (Popover.tsx) */
+dialog.popover-menu {
+  position: fixed;
+  margin: 0;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 8px 24px #0008;
+  overflow-y: auto;
+  font-size: 0.875rem;
+}
+dialog.popover-menu::backdrop {
+  background: transparent;
+}
+.popover-tasks .plan-card,
+.popover-tasks details.plan-card {
+  margin: 0 0 6px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  box-shadow: none;
+}
+.popover-tasks h2,
+.popover-tasks h3 {
+  font-size: 0.875rem;
+  margin: 0 0 4px;
+}
+.popover-tasks p {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+.popover-tasks summary {
+  min-height: 28px !important;
+  font-size: 0.8125rem;
+}
+.session-action-sheet.as-form > :not(header) {
+  padding: 4px 10px 10px;
+}
+.session-action-sheet.as-form header h2 {
+  font-size: 0.9rem;
+  color: var(--text);
+}

@@ -3507,22 +3507,15 @@ test('composer exposes native token counters, thinking, model and confirmed perm
   await expect(panel.getByText('12.5K tokens', { exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Quick thinking settings', exact: true }).click();
-  await panel.getByRole('combobox', { name: 'Thinking level', exact: true }).selectOption('high');
-  await panel.getByRole('button', { name: 'Apply model settings', exact: true }).click();
-  await expect(panel.getByText('Native model settings saved.')).toBeVisible();
-  await page.keyboard.press('Escape');
+  await panel.getByRole('menuitemradio', { name: 'high', exact: true }).click();
+  await expect(panel).toBeHidden();
   await expect(page.getByRole('button', { name: 'Quick thinking settings' })).toHaveText(
     'Think: high',
   );
   await page.getByRole('button', { name: 'Quick model settings', exact: true }).click();
-  await panel
-    .getByRole('combobox', { name: 'Native model' })
-    .selectOption(JSON.stringify({ provider: 'proxy', model: 'model-b' }));
-  await panel.getByRole('button', { name: 'Apply model settings', exact: true }).click();
-  await expect(panel.getByText('Native model settings saved.')).toBeVisible();
+  await panel.getByRole('menuitemradio', { name: /model-b|Model B/i }).click();
+  await expect(panel).toBeHidden();
   expect(modelWrites).toBe(2);
-  expect(effort).toBe('low');
-  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Quick permission settings' }).click();
   await panel.getByRole('combobox', { name: 'Permission preset' }).selectOption('read-only');
   expect(permissionWrites).toBe(0);

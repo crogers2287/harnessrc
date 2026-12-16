@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ModelCatalog, PermissionSettings, SessionView } from '@harnessrc/protocol';
 import { api } from '@harnessrc/client-sdk';
-import { X } from 'lucide-react';
+import { Check, X } from 'lucide-react';
+import { anchoredStyle, pointerMenu, useBackToClose } from './Popover.tsx';
 import { SessionPermissions } from './SessionPermissions.tsx';
 import { ProviderSwap } from './ProviderSwap.tsx';
 
@@ -24,7 +25,14 @@ const number = (n?: number) =>
 /** Native session settings, split so the Workbench composer can place each control like the prototype. */
 export function useComposerStatus(session: SessionView) {
   const query = useQueryClient();
-  const [panel, setPanel] = useState('');
+  const [panel, setPanelState] = useState('');
+  // Desktop: a small menu next to the clicked control. Phones keep the bottom sheet.
+  const [at, setAt] = useState<DOMRect | null>(null);
+  const setPanel = (next: string, anchor?: HTMLElement) => {
+    setAt(next && anchor && pointerMenu() ? anchor.getBoundingClientRect() : null);
+    setPanelState(next);
+  };
+  useBackToClose(() => setPanelState(''), !!panel);
   const dialog = useRef<HTMLDialogElement>(null);
   const models = useQuery<ModelCatalog>({
     queryKey: ['session-models', session.id],
@@ -75,7 +83,7 @@ export function useComposerStatus(session: SessionView) {
     <button
       type="button"
       className="wb-context-usage"
-      onClick={() => setPanel('usage')}
+      onClick={(e) => setPanel('usage', e.currentTarget)}
       aria-label="Token usage"
     >
       <span className="wb-contextbar" aria-hidden="true">
@@ -92,7 +100,7 @@ export function useComposerStatus(session: SessionView) {
     <button
       type="button"
       className="wb-composer-select"
-      onClick={() => setPanel('model')}
+      onClick={(e) => setPanel('model', e.currentTarget)}
       aria-label="Quick model settings"
       title={current?.model || session.model}
     >
@@ -103,7 +111,7 @@ export function useComposerStatus(session: SessionView) {
     <button
       type="button"
       className="wb-composer-select"
-      onClick={() => setPanel('thinking')}
+      onClick={(e) => setPanel('thinking', e.currentTarget)}
       aria-label="Quick thinking settings"
     >
       <span>
@@ -119,7 +127,7 @@ export function useComposerStatus(session: SessionView) {
     <button
       type="button"
       className="wb-context-button"
-      onClick={() => setPanel('permissions')}
+      onClick={(e) => setPanel('permissions', e.currentTarget)}
       aria-label="Quick permission settings"
     >
       {permissions.data?.currentName || permissions.data?.current || 'Permissions'}
@@ -129,7 +137,7 @@ export function useComposerStatus(session: SessionView) {
     <button
       type="button"
       className="wb-context-button"
-      onClick={() => setPanel('mode')}
+      onClick={(e) => setPanel('mode', e.currentTarget)}
       aria-label="Quick agent mode"
     >
       Mode: {mode.data.currentName || mode.data.current}
@@ -139,11 +147,15 @@ export function useComposerStatus(session: SessionView) {
     <>
       <dialog
         ref={dialog}
-        className="native-settings-dialog"
+        className={`native-settings-dialog${at ? ' as-popover' : ''}${panel === 'model' || panel === 'thinking' ? ' is-list' : ''}`}
         aria-label="Native session settings"
+        style={at ? anchoredStyle(at, 300) : undefined}
         onCancel={(e) => {
           e.preventDefault();
           setPanel('');
+        }}
+        onClick={(e) => {
+          if (e.target === dialog.current) setPanel('');
         }}
       >
         {panel && (
@@ -205,7 +217,12 @@ export function useComposerStatus(session: SessionView) {
               ) : panel === 'permissions' || panel === 'mode' ? (
                 <SessionPermissions sessionId={session.id} kind={panel} />
               ) : models.data ? (
-                <ModelControls session={session} catalog={models.data} />
+                <ModelMenu
+                  session={session}
+                  catalog={models.data}
+                  kind={panel === 'thinking' ? 'thinking' : 'model'}
+                  close={() => setPanel('')}
+                />
               ) : models.isFetching ? (
                 <p role="status">Loading native settings…</p>
               ) : (
@@ -235,32 +252,32 @@ export function useComposerStatus(session: SessionView) {
   };
 }
 
-export function ModelControls({
+/** One click picks a model or a thinking level and applies it. */
+export function ModelMenu({
   session,
   catalog,
+  kind,
+  close,
 }: {
   session: SessionView;
   catalog: ModelCatalog;
+  kind: 'model' | 'thinking';
+  close: () => void;
 }) {
   const query = useQueryClient();
   const current = catalog.current ?? catalog.default;
-  const [value, setValue] = useState(
-    JSON.stringify({ provider: current.provider, model: current.model }),
-  );
-  const [effort, setEffort] = useState(current.reasoningEffort ?? '');
-  const choice = JSON.parse(value) as { provider: string; model: string };
-  const model = catalog.groups
-    .find((g) => g.id === choice.provider)
-    ?.models.find((m) => m.id === choice.model);
-  // A pinned model (cfrproxy) changes by resuming the conversation in a new process.
-  const resume = !!catalog.restartProfile && choice.model !== current.model;
+  const currentModel = catalog.groups
+    .find((g) => g.id === current.provider)
+    ?.models.find((m) => m.id === current.model);
+  const [picked, setPicked] = useState('');
   const change = useMutation({
-    mutationFn: async () => {
-      if (!resume)
+    mutationFn: async (choice: { provider: string; model: string; reasoningEffort?: string }) => {
+      // A pinned model (cfrproxy) changes by resuming the conversation in a new process.
+      if (!catalog.restartProfile || choice.model === current.model)
         return api(`/api/sessions/${session.id}/model`, {
           method: 'POST',
           headers: { 'X-RC-Generation': session.generation },
-          body: JSON.stringify({ ...choice, ...(effort ? { reasoningEffort: effort } : {}) }),
+          body: JSON.stringify(choice),
         });
       let receipt = await api<{ requestId: string; status: string; diagnostic?: string }>(
         `/api/sessions/${session.id}/provider-swap`,
@@ -288,99 +305,78 @@ export function ModelControls({
     onSuccess: async () => {
       await query.invalidateQueries({ queryKey: ['session-models', session.id] });
       await query.invalidateQueries({ queryKey: ['sessions'] });
+      close();
     },
   });
-  return (
-    <form
-      className="quick-model-form"
-      onSubmit={(e) => {
-        e.preventDefault();
-        change.mutate();
+  const disabled = change.isPending || !session.connected || !session.capabilities.changeModel;
+  const item = (key: string, label: string, checked: boolean, pick: () => void) => (
+    <button
+      key={key}
+      type="button"
+      role="menuitemradio"
+      aria-checked={checked}
+      className="menu-item"
+      disabled={disabled}
+      onClick={() => {
+        if (checked) return close();
+        setPicked(key);
+        pick();
       }}
     >
-      <p>
-        {catalog.reason ||
-          'Applies to the next model request. A running request keeps its current settings.'}
-      </p>
-      <label>
-        Model
-        <select
-          aria-label="Native model"
-          value={value}
-          disabled={change.isPending}
-          onChange={(e) => {
-            setValue(e.target.value);
-            const chosen = JSON.parse(e.target.value);
-            const next = catalog.groups
-              .find((g) => g.id === chosen.provider)
-              ?.models.find((m) => m.id === chosen.model);
-            setEffort(next?.defaultReasoningEffort ?? '');
-            change.reset();
-          }}
-        >
-          {!catalog.groups.some(
-            (g) => g.id === current.provider && g.models.some((m) => m.id === current.model),
-          ) && (
-            <option value={JSON.stringify({ provider: current.provider, model: current.model })}>
-              {current.model}
-            </option>
-          )}
-          {catalog.groups.map((g) => (
-            <optgroup label={g.name} key={g.id}>
-              {g.models.map((m) => (
-                <option key={m.id} value={JSON.stringify({ provider: g.id, model: m.id })}>
-                  {m.name}
-                </option>
-              ))}
-            </optgroup>
-          ))}
-        </select>
-      </label>
-      {model?.reasoningEfforts?.length ? (
-        <label>
-          Thinking level
-          <select
-            aria-label="Thinking level"
-            value={effort}
-            onChange={(e) => {
-              setEffort(e.target.value);
-              change.reset();
-            }}
-            disabled={change.isPending || resume}
-          >
-            <option value="">Harness default</option>
-            {model.reasoningEfforts.map((e) => (
-              <option key={e} value={e}>
-                {e}
-              </option>
-            ))}
-          </select>
-        </label>
+      <span>{change.isPending && picked === key ? `${label}…` : label}</span>
+      {checked && <Check size={15} aria-hidden="true" />}
+    </button>
+  );
+  const efforts = currentModel?.reasoningEfforts ?? [];
+  return (
+    <div
+      className="menu-list"
+      role="menu"
+      aria-label={kind === 'thinking' ? 'Thinking level' : 'Model'}
+    >
+      {kind === 'thinking' ? (
+        efforts.length ? (
+          efforts.map((e) =>
+            item(e, e, e === current.reasoningEffort, () =>
+              change.mutate({
+                provider: current.provider,
+                model: current.model,
+                reasoningEffort: e,
+              }),
+            ),
+          )
+        ) : (
+          <p className="menu-note">This model does not expose thinking levels.</p>
+        )
       ) : (
-        <p>This model does not expose selectable thinking levels.</p>
+        <>
+          {catalog.groups.map((g) => (
+            <div key={g.id} role="group" aria-label={g.name}>
+              {catalog.groups.length > 1 && <p className="menu-heading">{g.name}</p>}
+              {g.models.map((m) =>
+                item(
+                  `${g.id}/${m.id}`,
+                  m.name,
+                  g.id === current.provider && m.id === current.model,
+                  () => change.mutate({ provider: g.id, model: m.id }),
+                ),
+              )}
+            </div>
+          ))}
+          {catalog.restartProfile && (
+            <p className="menu-note">
+              {change.isPending
+                ? 'Restarting on the new model and resuming this conversation…'
+                : 'Switching restarts Claude Code and resumes this conversation (about 10 s).'}
+            </p>
+          )}
+        </>
       )}
-      <button
-        className="primary"
-        disabled={change.isPending || !session.connected || !session.capabilities.changeModel}
-      >
-        {change.isPending
-          ? resume
-            ? 'Switching…'
-            : 'Applying…'
-          : resume
-            ? 'Switch model'
-            : 'Apply model settings'}
-      </button>
-      {resume && !change.isPending && (
-        <p className="helper">
-          Claude Code restarts on {choice.model} and resumes this conversation (about 10 seconds).
-          Set the thinking level again afterwards.
+      {change.error && (
+        <p className="menu-note" role="alert">
+          {change.error.message}
         </p>
       )}
-      {change.isSuccess && (
-        <p role="status">{resume ? 'Model switched.' : 'Native model settings saved.'}</p>
-      )}
-      {change.error && <p role="alert">{change.error.message}</p>}
-    </form>
+    </div>
   );
 }

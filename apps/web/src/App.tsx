@@ -27,7 +27,8 @@ import { NativeMediaGallery, MediaPreviewProvider, ToolMediaStrip } from './Nati
 import { GalleryProvider } from './ImageGallery.tsx';
 import { notifyEvent } from './notifications.ts';
 import { DshQuestions } from './DshQuestions.tsx';
-import { SessionRow, sessionLabel } from './SessionActions.tsx';
+import { SessionActions, SessionRow, sessionLabel } from './SessionActions.tsx';
+import { Popover, pointerMenu } from './Popover.tsx';
 import { useVoiceInput } from './voice.tsx';
 import { SessionFilters } from './SessionFilters.tsx';
 import {
@@ -69,6 +70,7 @@ import {
   ChevronRight,
   CircleHelp,
   Info,
+  Users,
   ListTodo,
   MessageSquare,
   MoreHorizontal,
@@ -1330,6 +1332,9 @@ function Conversation({
     }
   };
   const composerStatus = useComposerStatus(session);
+  // Desktop: the header's tasks and ⋯ buttons open small menus instead of full pages.
+  const [tasksAt, setTasksAt] = useState<DOMRect | null>(null);
+  const [moreAt, setMoreAt] = useState<{ x: number; y: number } | null>(null);
   const conversationNavigation = (
     <ConversationNavigation
       sessionId={session.id}
@@ -1375,19 +1380,8 @@ function Conversation({
         </GalleryProvider>
       </MediaPreviewProvider>
     );
-  if (route.view === 'queue')
-    return (
-      <>
-        <PageHeader title="Agent tasks" back={() => navigate({ session: session.id })} />
-        <p className="muted">
-          {session.sessionName || session.project} · {agentLabel(session.harness)}
-        </p>
-        <button
-          className="secondary"
-          onClick={() => navigate({ session: session.id, view: 'subagents' })}
-        >
-          Sub-agent conversations
-        </button>
+  const tasksBody = (
+    <>
         <GoalPanel
           sessionId={session.id}
           cliReady={['idle', 'done', 'working'].includes(session.status)}
@@ -1443,6 +1437,22 @@ function Conversation({
           <summary style={{ minHeight: 48 }}>Queued messages</summary>
           <QueueView session={session} tasks={detail.data?.tasks ?? []} />
         </details>
+    </>
+  );
+  if (route.view === 'queue')
+    return (
+      <>
+        <PageHeader title="Agent tasks" back={() => navigate({ session: session.id })} />
+        <p className="muted">
+          {session.sessionName || session.project} · {agentLabel(session.harness)}
+        </p>
+        <button
+          className="secondary"
+          onClick={() => navigate({ session: session.id, view: 'subagents' })}
+        >
+          Sub-agent conversations
+        </button>
+        {tasksBody}
       </>
     );
   if (route.view === 'details')
@@ -1493,7 +1503,11 @@ function Conversation({
             className="wb-icon"
             aria-label="Agent tasks"
             title="Agent tasks"
-            onClick={() => navigate({ session: session.id, view: 'queue' })}
+            onClick={(e) =>
+              pointerMenu()
+                ? setTasksAt(e.currentTarget.getBoundingClientRect())
+                : navigate({ session: session.id, view: 'queue' })
+            }
           >
             <ListTodo size={16} aria-hidden="true" />
             {session.queuedCount > 0 && <span className="icon-badge wb-badge">{session.queuedCount}</span>}
@@ -1530,12 +1544,48 @@ function Conversation({
             className="wb-icon"
             aria-label="Session details"
             title="Session details"
-            onClick={() => navigate({ session: session.id, view: 'details' })}
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              if (pointerMenu()) setMoreAt({ x: r.right - 248, y: r.bottom + 4 });
+              else navigate({ session: session.id, view: 'details' });
+            }}
           >
             <MoreHorizontal size={16} aria-hidden="true" />
           </button>
         </div>
       </header>
+      {tasksAt && (
+        <Popover anchor={tasksAt} label="Agent tasks" width={400} close={() => setTasksAt(null)}>
+          <div className="popover-tasks">{tasksBody}</div>
+        </Popover>
+      )}
+      {moreAt && (
+        <SessionActions
+          session={session}
+          at={moreAt}
+          close={() => setMoreAt(null)}
+          extra={
+            <>
+              <button
+                onClick={() => {
+                  setMoreAt(null);
+                  navigate({ session: session.id, view: 'subagents' });
+                }}
+              >
+                <Users size={20} /> Sub-agent conversations
+              </button>
+              <button
+                onClick={() => {
+                  setMoreAt(null);
+                  navigate({ session: session.id, view: 'details' });
+                }}
+              >
+                <Info size={20} /> All session details
+              </button>
+            </>
+          }
+        />
+      )}
       {connection !== 'connected' && (
         <div className="connection-banner" role="status">
           <WifiOff size={16} aria-hidden="true" />

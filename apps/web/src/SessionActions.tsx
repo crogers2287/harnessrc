@@ -4,6 +4,7 @@ import { MoreHorizontal, Pin, Pencil, Archive, RotateCcw, X, Square, Info } from
 import { api } from '@harnessrc/client-sdk';
 import { ProviderSwap } from './ProviderSwap.tsx';
 import type { SessionView } from '@harnessrc/protocol';
+import { pointerMenu, useBackToClose } from './Popover.tsx';
 export const sessionLabel = (s: SessionView) =>
   s.relayName || s.sessionName || s.tabName || s.project;
 
@@ -83,25 +84,26 @@ export function SessionRow({
   );
 }
 
-/** Desktop with a mouse: a small menu at the pointer. Touch and narrow screens keep the sheet. */
-const pointerMenu = () => matchMedia('(min-width: 768px) and (pointer: fine)').matches;
 const MENU_W = 248;
+const FORM_W = 380;
 
-function SessionActions({
+/** Session menu: at a point on desktop, a bottom sheet on touch. `extra` adds items on top. */
+export function SessionActions({
   session: s,
   at,
   close,
+  extra,
 }: {
   session: SessionView;
   at?: { x: number; y: number };
   close: () => void;
+  extra?: ReactNode;
 }) {
   const [mode, setMode] = useState<'menu' | 'rename' | 'archive' | 'interrupt' | 'swap'>('menu');
   const [name, setName] = useState(sessionLabel(s));
   const dialog = useRef<HTMLDialogElement>(null);
   const backdropPress = useRef(false);
-  const closeRef = useRef(close);
-  closeRef.current = close;
+  useBackToClose(close);
   const query = useQueryClient();
   const mutation = useMutation({
     mutationFn: (patch: Record<string, unknown>) =>
@@ -117,26 +119,20 @@ function SessionActions({
   useEffect(() => {
     const previous = document.activeElement as HTMLElement;
     dialog.current?.showModal();
-    const state = history.state;
-    history.pushState({ ...state, relaySessionActions: true }, '', location.href);
-    const pop = () => closeRef.current();
-    window.addEventListener('popstate', pop);
-    return () => {
-      window.removeEventListener('popstate', pop);
-      if (history.state?.relaySessionActions) history.back();
-      previous?.focus({ preventScroll: true });
-    };
+    return () => previous?.focus({ preventScroll: true });
   }, []);
   const menu = at && mode === 'menu';
+  const width = mode === 'menu' ? MENU_W : FORM_W;
   return (
     <dialog
       ref={dialog}
-      className={`session-action-sheet${menu ? ' as-menu' : ''}`}
+      className={`session-action-sheet${menu ? ' as-menu' : at ? ' as-menu as-form' : ''}`}
       style={
-        menu
+        at
           ? {
-              left: Math.max(8, Math.min(at.x, innerWidth - MENU_W - 8)),
-              top: Math.max(8, Math.min(at.y, innerHeight - 320)),
+              left: Math.max(8, Math.min(at.x, innerWidth - width - 8)),
+              top: Math.max(8, Math.min(at.y, innerHeight - (menu ? 320 : 520))),
+              width,
             }
           : undefined
       }
@@ -181,6 +177,7 @@ function SessionActions({
       </header>
       {mode === 'menu' ? (
         <div className="session-action-list">
+          {extra}
           {s.canManage && (
             <>
               <button onClick={() => setMode('swap')}>
