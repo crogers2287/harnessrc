@@ -271,3 +271,18 @@ Request: "add a button that lets us run /compact instantly, basically it will en
     - Esc closed the Permissions menu while the dialog stayed open.
   - workbench-shell and mobile e2e: 63 passed. The 8 failures are the same baseline failures noted in REQ-023; the provider-swap test passes.
   - Deployed 685e31f: health 200; node_modules is a real directory; the shipped CSS contains `select-menu`; rollback target ae98284.
+
+## REQ-027 — Searchable, sorted model menus (2026-12-16)
+- Request (Relay, screenshot of the New session Model menu): "There are like 900 models, no sorting, no filtering, very hard to select anything. All of the model selection menus are like this. Fix them."
+- Design (all in `selectMenu.ts`, so every select gets it: New session, Switch provider, session model, helper):
+  - Lists longer than 12 options open with a search field, focused. Each space-separated word must match, and the field shows a match count. Esc clears the query first, then closes the menu.
+  - Long lists are sorted with a numeric collator. "Default: …" stays pinned at the top and "Custom model…" at the bottom.
+  - When at least 25% of options contain `/` and there are no optgroups, rows are grouped under sticky provider headers (text before the first `/`), and each row shows the rest of the ID. Existing optgroups keep their order.
+  - On phones, long lists now open the same searchable sheet (full width) instead of the native picker. Short lists keep the native picker. The menu repositions when the window or keyboard resizes instead of closing.
+- Verify (2026-12-16):
+  - typecheck, eslint and prettier clean; `npm test` 279/279.
+  - Mock 4188 with a 904-model catalog:
+    - In Switch provider, "gpt 6.1" filters to 1 match, and "qwen38"+Enter picks fred/qwen38-27b-gsq-3090.
+    - The sticky header is opaque while scrolling (list top padding removed).
+    - New session works on desktop (click) and on Pixel 7 (tap): the search is focused, Default is pinned first, and a pick sets the value.
+  - workbench-shell and mobile e2e: 63 passed; the same 8 baseline failures.
