@@ -49,6 +49,7 @@ async function setup() {
       return { ok: true };
     }
     if (method === 'pane.get') return { pane: { terminal_id: 'replacement' } };
+    if (method === 'pane.read') return { read: { text: '────\n❯\n────' } };
     if (method === 'pane.process_info')
       return {
         process_info: {
@@ -213,7 +214,8 @@ test('receipt checks reconcile an exact late native binding without sending inpu
     assert.equal((await f.swaps.inspect(f.input.requestId))?.status, 'started');
     assert.deepEqual(
       f.calls.slice(offset).map((c) => c.method),
-      ['agent.get'],
+      // pane.read only proves the screen is a prompt, not Claude's account question.
+      ['agent.get', 'pane.read'],
     );
     assert.equal(f.swaps.receipt(f.input.requestId)?.status, 'started');
     assert.equal(f.gateway.store.session(f.session.id).model, f.input.model);
@@ -398,6 +400,81 @@ test('concurrent identical restart requests claim only one replacement', async (
     assert.equal(f.calls.filter((c) => c.method === 'tab.create').length, 1);
     assert.equal(f.calls.filter((c) => c.method === 'pane.close').length, 1);
   } finally {
+    await f.close();
+  }
+});
+
+test('a Claude account question is answered with copy and Relay binds the copied conversation', async () => {
+  const f = await setup();
+  const home = process.env.HOME;
+  const { mkdtemp, mkdir, writeFile } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  process.env.HOME = await mkdtemp(join(tmpdir(), 'relay-swap-home-'));
+  try {
+    const copy = randomUUID();
+    let copied = false;
+    const question =
+      'This session belongs to another account\n❯ Exit Claude Code\n  Copy to person@example.com and continue\nenter to confirm · esc to exit';
+    const base = f.client.request;
+    f.client.request = (async (method: string, params: any) => {
+      if (method === 'pane.read') {
+        f.calls.push({ method, params });
+        return { read: { text: copied ? '────\n❯\n────' : question } };
+      }
+      if (method === 'agent.send_keys') {
+        f.calls.push({ method, params });
+        assert.deepEqual(params.keys, ['down', 'enter']);
+        await mkdir(join(process.env.HOME!, '.claude/sessions'), { recursive: true });
+        await writeFile(
+          join(process.env.HOME!, '.claude/sessions/888.json'),
+          JSON.stringify({
+            pid: 888,
+            cwd: f.session.cwd,
+            sessionId: copy,
+            formerNames: [{ name: 'x', sessionId: f.session.nativeSessionId }],
+          }),
+        );
+        copied = true;
+        return {};
+      }
+      if (method === 'pane.process_info' && copied)
+        return { process_info: { shell_pid: 777, foreground_process_group_id: 888 } };
+      if (method === 'pane.report_agent_session') {
+        f.calls.push({ method, params });
+        return {};
+      }
+      const result: any = await base(method as any, params);
+      if (
+        method === 'agent.get' &&
+        copied &&
+        f.calls.some((c) => c.method === 'pane.report_agent_session')
+      )
+        result.agent.agent_session = { value: copy };
+      return result;
+    }) as any;
+    const runtime = f.gateway.runtime;
+    runtime.refresh = async () => {
+      if (!f.calls.some((c) => c.method === 'pane.report_agent_session')) return;
+      f.gateway.store.saveSession({
+        ...f.session,
+        id: 'copied-session',
+        nativeSessionId: copy,
+        terminalId: 'replacement',
+        paneId: 'w1:p2',
+        generation: 'copied-owner',
+      });
+    };
+    const receipt = await f.swaps.restart(f.session.id, f.input, 'device');
+    assert.equal(receipt.status, 'started');
+    assert.equal(receipt.successorSessionId, 'copied-session');
+    assert.match(receipt.diagnostic!, /copied this conversation/);
+    const report = f.calls.find((c) => c.method === 'pane.report_agent_session')!;
+    assert.equal(report.params.agent_session_id, copy);
+    assert.equal(f.gateway.store.session('copied-session').model, f.input.model);
+    assert.equal(f.calls.filter((c) => c.method === 'agent.send_keys').length, 1);
+  } finally {
+    process.env.HOME = home;
     await f.close();
   }
 });

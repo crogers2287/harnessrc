@@ -209,3 +209,15 @@ Request: "add a button that lets us run /compact instantly, basically it will en
   - Mock 4188 script: archived Atlas API right-click shows "Quick restart" and "Restart with new settings…". The second option opens `/?view=new` with the folder prefilled; Back returns to the session.
   - Quick restart was not run against a real harness in the mock (the mock cannot launch).
   - Deployed f4cc0ef: health 200; node_modules is a real directory; rollback target a850694.
+
+## REQ-022 — Auto-confirm the Claude account switch on deliberate relaunches (2026-12-16)
+- Request (Relay): switching a Claude session from the API-key profile (claude-cfrproxy) to claude-native stopped at "This session belongs to another account". Enter picked the default "Exit Claude Code" and the session vanished. Wanted: bypass that prompt.
+- Finding: `claude --allow-account-switch` only works with --print. Herdr reports the account screen as interactive-ready, so Relay recorded the swap as "started".
+- Design:
+  - `apps/gateway/src/claude-account-switch.ts` detects the question and finds the cursor. Only on a Relay resume or provider restart that the person started (exact pane, terminal, managed name, agent `claude`), it sends the fixed keys for "Copy to <account> and continue".
+  - The copy is a new Claude conversation ID that Herdr misses (no SessionStart hook fires). Relay reads `~/.claude/sessions/<pid>.json` and reports the new ID to Herdr with `pane.report_agent_session`, as the Claude hook does. It does this only when that file names the old ID in `formerNames` and the pid and cwd match.
+  - Provider restart binds the copy's Relay session (`receipt.successorSessionId`). Its diagnostic says Relay now follows the copy. Launch resume expects the copied ID.
+  - `harnessReady` no longer counts the account screen as ready, so a swap can't falsely report "started".
+- Verify (2026-12-16):
+  - typecheck OK; eslint/prettier clean; `npm test` 275/275.
+  - New tests: the detector, including the cursor variants; accept sends fixed keys only to the exact owner; the copy report refuses a missing formerNames, wrong cwd/pid or a non-UUID; an end-to-end provider-swap copy test.

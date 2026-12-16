@@ -7,6 +7,7 @@ import type { Launcher } from './launch.ts';
 import { idleDescendants, resumeCodexProvider } from './codex-provider-resume.ts';
 import { CodexDaemon } from '../../../packages/adapters/src/codex-daemon.ts';
 import { acceptClaudeResumeTrust } from './claude-resume-trust.ts';
+import { acceptClaudeAccountSwitch, reportClaudeCopy } from './claude-account-switch.ts';
 
 export const swapInput = z
   .object({
@@ -29,6 +30,8 @@ export type SwapReceipt = {
   model: string;
   paneId?: string;
   terminalId?: string;
+  /** Claude copied the conversation to another account: the Relay session for the copy. */
+  successorSessionId?: string;
   diagnostic?: string;
 };
 /**
@@ -38,9 +41,9 @@ export type SwapReceipt = {
 export function launchProfileId(store: Runtime['store'], s: Session): string | undefined {
   const swapRow = store.db
     .prepare(
-      "SELECT receipt FROM provider_swaps WHERE session_id=? AND json_extract(receipt,'$.terminalId')=? AND json_extract(receipt,'$.status')='started' ORDER BY created_at DESC LIMIT 1",
+      "SELECT receipt FROM provider_swaps WHERE (session_id=? OR json_extract(receipt,'$.successorSessionId')=?) AND json_extract(receipt,'$.terminalId')=? AND json_extract(receipt,'$.status')='started' ORDER BY created_at DESC LIMIT 1",
     )
-    .get(s.id, s.terminalId);
+    .get(s.id, s.id, s.terminalId);
   if (swapRow) return JSON.parse(String(swapRow.receipt)).profileId;
   const launchRow = store.db
     .prepare(
@@ -56,9 +59,9 @@ export function launchSettings(
 ): { profileId?: string; model?: string; permission?: string } {
   const swapRow = store.db
     .prepare(
-      "SELECT fingerprint,receipt FROM provider_swaps WHERE session_id=? AND json_extract(receipt,'$.terminalId')=? AND json_extract(receipt,'$.status')='started' ORDER BY created_at DESC LIMIT 1",
+      "SELECT fingerprint,receipt FROM provider_swaps WHERE (session_id=? OR json_extract(receipt,'$.successorSessionId')=?) AND json_extract(receipt,'$.terminalId')=? AND json_extract(receipt,'$.status')='started' ORDER BY created_at DESC LIMIT 1",
     )
-    .get(s.id, s.terminalId);
+    .get(s.id, s.id, s.terminalId);
   if (swapRow) {
     const { profileId, model } = JSON.parse(String(swapRow.receipt));
     return { profileId, model, permission: JSON.parse(String(swapRow.fingerprint)).permission };
@@ -442,10 +445,31 @@ export class ProviderSwaps {
       receipt.phase = 'confirm';
       save();
       let acceptedTrust = false;
+      let acceptedCopy = false;
+      let copiedTo: string | undefined;
       for (let n = 0; ; n++) {
         const { agent } = await client.request('agent.get', { target: receipt.paneId });
         if (agent.terminal_id !== receipt.terminalId || agent.name !== name)
           throw new Error('Replacement owner changed');
+        // The person chose this restart: answer Claude's account question with "copy and
+        // continue", then follow the copy's new conversation ID.
+        if (s.harness === 'claude' && agent.agent === 'claude') {
+          if (!acceptedCopy)
+            acceptedCopy = await acceptClaudeAccountSwitch(
+              client,
+              receipt.paneId,
+              receipt.terminalId,
+              name,
+            );
+          else if (!copiedTo)
+            copiedTo = await reportClaudeCopy(
+              client,
+              receipt.paneId,
+              receipt.terminalId,
+              s.nativeSessionId,
+              resolved,
+            );
+        }
         if (!acceptedTrust && s.harness === 'claude')
           acceptedTrust = await acceptClaudeResumeTrust(
             client,
@@ -455,7 +479,8 @@ export class ProviderSwaps {
             resolved,
           );
         if (
-          agent.agent_session?.value === s.nativeSessionId &&
+          (!acceptedCopy || copiedTo) &&
+          agent.agent_session?.value === (copiedTo ?? s.nativeSessionId) &&
           agent.agent === s.harness &&
           (await harnessReady(client, agent))
         )
@@ -465,22 +490,39 @@ export class ProviderSwaps {
       }
       receipt.phase = 'bind';
       save();
+      // A copy is a new native conversation, so Relay lists it as a new session in this pane.
+      const bound = () =>
+        copiedTo
+          ? store
+              .sessions()
+              .find(
+                (x) =>
+                  x.hostId === s.hostId &&
+                  x.harness === s.harness &&
+                  x.nativeSessionId === copiedTo &&
+                  x.terminalId === receipt.terminalId,
+              )
+          : store.session(id);
       for (let n = 0; n < 40; n++) {
         await this.runtime.refresh(s.hostId);
-        if (store.session(id).terminalId === receipt.terminalId) break;
+        if (bound()?.terminalId === receipt.terminalId) break;
         await sleep(250);
       }
-      const current = store.session(id);
+      const current = bound();
       if (
+        !current ||
         current.terminalId !== receipt.terminalId ||
-        current.nativeSessionId !== s.nativeSessionId
+        current.nativeSessionId !== (copiedTo ?? s.nativeSessionId)
       )
         throw new Error('Relay resume binding was not confirmed');
+      if (copiedTo) receipt.successorSessionId = current.id;
       receipt.status = 'started';
       current.model = value.model;
       current.modelUpdatedAt = new Date().toISOString();
       store.saveSession(current);
-      receipt.diagnostic = 'Conversation resumed. Queued work remains paused for review.';
+      receipt.diagnostic = copiedTo
+        ? 'Claude copied this conversation to the signed-in account; Relay now follows the copy. Queued work remains paused for review.'
+        : 'Conversation resumed. Queued work remains paused for review.';
       save();
       store.audit(deviceId, 'session.provider-swap.completed', id, {
         requestId: value.requestId,

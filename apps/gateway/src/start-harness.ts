@@ -1,5 +1,6 @@
 import type { HerdrClient } from '@harnessrc/herdr';
 import { HerdrError } from '@harnessrc/herdr';
+import { isClaudeAccountSwitch } from './claude-account-switch.ts';
 
 type Start = { name: string; kind: string; pane_id: string; args: string[]; timeout_ms: number };
 const quote = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
@@ -69,6 +70,14 @@ export async function harnessReady(client: HerdrClient, agent: any) {
     });
     // Report the bootstrap blocker without accepting settings, permissions or tool prompts.
     if (isClaudeSettingsWarning(read?.text ?? '')) throw new HarnessStartupBlocked();
+  }
+  if (agent.agent === 'claude' && agent.interactive_ready === true) {
+    // Herdr reports the account-switch question as interactive-ready; it is not a prompt.
+    const { read } = await client.request('pane.read', {
+      pane_id: agent.pane_id,
+      source: 'visible',
+    });
+    if (isClaudeAccountSwitch(read?.text ?? '')) return false;
   }
   if (agent.interactive_ready !== undefined) return agent.interactive_ready === true;
   if (

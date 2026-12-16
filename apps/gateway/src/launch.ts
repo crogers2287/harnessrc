@@ -1,6 +1,7 @@
 import { startHarness, harnessReady, HarnessStartupBlocked } from './start-harness.ts';
 import { launchPermissionSchema } from './launch-permissions.ts';
 import { acceptClaudeResumeTrust } from './claude-resume-trust.ts';
+import { acceptClaudeAccountSwitch, reportClaudeCopy } from './claude-account-switch.ts';
 import type { DshHost } from './dsh-host.ts';
 import type { ZcodeHost } from './zcode-host.ts';
 import { CodexDaemon } from '../../../packages/adapters/src/codex-daemon.ts';
@@ -675,6 +676,8 @@ export class Launcher {
       }
       const target = `relay-${input.requestId.replaceAll('-', '').slice(0, 24)}`;
       let acceptedTrust = false;
+      let acceptedCopy = false;
+      let copiedTo: string | undefined;
       // The socket start result acknowledges process launch; CLI readiness is a later event.
       for (let attempt = 0; ; attempt++) {
         const { agent } = await client.request('agent.get', { target: receipt.paneId });
@@ -692,13 +695,32 @@ export class Launcher {
             target,
             resolved,
           );
-        if (agent.agent === p.harness && (await harnessReady(client, agent))) {
+        // A resume the person asked for may stop at Claude's account question; copying keeps the
+        // conversation, and the copy gets a new ID that Relay must follow.
+        if (input.resume && p.harness === 'claude' && agent.agent === 'claude') {
+          if (!acceptedCopy)
+            acceptedCopy = await acceptClaudeAccountSwitch(
+              client,
+              receipt.paneId,
+              receipt.terminalId,
+              target,
+            );
+          else if (!copiedTo)
+            copiedTo = await reportClaudeCopy(
+              client,
+              receipt.paneId,
+              receipt.terminalId,
+              input.resume,
+              resolved,
+            );
+        }
+        const expected = copiedTo ?? receipt.nativeSessionId ?? input.resume;
+        if (acceptedCopy && !copiedTo) {
+          if (attempt >= 100) throw new Error('Claude account copy not confirmed');
+        } else if (agent.agent === p.harness && (await harnessReady(client, agent))) {
           if (acceptedTrust && !agent.agent_session) {
             if (attempt >= 100) throw new Error('Claude startup identity not confirmed');
-          } else if (
-            (receipt.nativeSessionId ?? input.resume) &&
-            agent.agent_session?.value !== (receipt.nativeSessionId ?? input.resume)
-          ) {
+          } else if (expected && agent.agent_session?.value !== expected) {
             if (attempt >= 100) throw new Error('Native launch identity not confirmed');
           } else break;
         }
@@ -772,6 +794,9 @@ export class Launcher {
         }
       } else if (input.prompt)
         await client.request('agent.prompt', { target, text: input.prompt }, 15000);
+      if (copiedTo)
+        receipt.diagnostic =
+          'Claude copied this conversation to the signed-in account; Relay follows the copy.';
       receipt.status = 'started';
     } catch (error) {
       // Native errors can contain command environments. Return a fixed, non-secret diagnostic.
