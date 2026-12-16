@@ -287,3 +287,18 @@ Request: "add a button that lets us run /compact instantly, basically it will en
     - New session works on desktop (click) and on Pixel 7 (tap): the search is focused, Default is pinned first, and a pick sets the value.
   - workbench-shell and mobile e2e: 63 passed; the same 8 baseline failures.
   - Deployed ccc98d1: health 200; node_modules is a real directory; the shipped CSS contains `select-menu-search`; rollback target 685e31f.
+
+## REQ-028 — First message optional, and delivered when given (2026-12-16)
+- Request (Relay): "I sent my first message… when I started the session it did not send it, it just sat there. This should be optional… if I type the prompt there and I send it, it should go with it."
+- Cause: every Codex-on-CFRproxy launch (3 of 3) ended `uncertain`. Herdr 0.9.5 never sets `interactive_ready` for Codex, and `harnessReady` only had a screen-check fallback for Claude. The ready loop timed out after about 20 s, before `turn/start`, so the thread existed but the message was never sent.
+- Fix:
+  - `start-harness.ts`: a Codex agent is ready when it is idle, has its native session, and shows the `›` prompt.
+  - `launch.ts`: launch failures now name the step and the fixed check message, in the receipt and the journal (`launch <id> stopped at <step>: <check>`). Native error text is still never shown.
+  - The first message is optional: the schema no longer requires it, and the form marks it "(optional)". DSH and Z.ai still require one, because they create the session with it.
+- Verify (2026-12-16):
+  - typecheck and eslint clean; `npm test` 281/281, including new tests for the Codex readiness fallback and launching without a first message.
+  - Live (deployed cd1a552, then 38db51d), with the same Codex · CFRproxy · randy/q4-a3b-pool settings:
+    - Before the fix, the launch stopped at "ready: Agent did not become ready".
+    - After the fix, the launch reached `started`, the thread's first turn completed, and the agent replied "OK". Both test panes were closed.
+  - Mock: the New session form shows "First message (optional)".
+  - Deployed 38db51d: health 200; node_modules is a real directory; rollback target ccc98d1.
