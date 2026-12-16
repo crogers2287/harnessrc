@@ -270,3 +270,4 @@ Request: "add a button that lets us run /compact instantly, basically it will en
     - Custom model… shows the ID field.
     - Esc closed the Permissions menu while the dialog stayed open.
   - workbench-shell and mobile e2e: 63 passed. The 8 failures are the same baseline failures noted in REQ-023; the provider-swap test passes.
+  - Deployed 685e31f: health 200; node_modules is a real directory; the shipped CSS contains `select-menu`; rollback target ae98284.
