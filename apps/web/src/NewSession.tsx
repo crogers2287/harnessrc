@@ -102,6 +102,8 @@ export function NewSession({
     list.find((p) => p.harness === draft.resumeHarness && p.connected) ??
     list[0];
   const resuming = !!draft.resume && !!draft.resumeOn && profile?.harness === draft.resumeHarness;
+  // DSH and Zcode create their session with the first message; other harnesses can start empty.
+  const needsPrompt = !resuming && (profile?.harness === 'dsh' || profile?.harness === 'zcode');
   const folders = useQuery<Folders>({
     queryKey: ['folders', profile?.id, folderPath],
     queryFn: () =>
@@ -520,11 +522,11 @@ export function NewSession({
                 )}
                 <label>
                   <span>
-                    First message{resuming && <span className="optional"> (optional)</span>}
+                    First message{!needsPrompt && <span className="optional"> (optional)</span>}
                   </span>
                   <textarea
                     rows={3}
-                    required={!resuming}
+                    required={needsPrompt}
                     maxLength={32000}
                     value={draft.prompt}
                     placeholder="What would you like to work on?"
@@ -590,7 +592,7 @@ export function NewSession({
                     frozen ||
                     !profile.connected ||
                     !draft.cwd ||
-                    (!resuming && !draft.prompt.trim()) ||
+                    (needsPrompt && !draft.prompt.trim()) ||
                     (custom && !draft.model)
                   }
                   type="submit"

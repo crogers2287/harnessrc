@@ -252,6 +252,42 @@ Request: "add a button that lets us run /compact instantly, basically it will en
   - workbench-shell e2e 3/3, including the new Usage popover test (the mock uses fixture cards and never calls real providers).
   - Deployed ae98284: health 200; unauthenticated /api/provider-usage → 401; node_modules is a real directory; no errors in the journal; rollback target 02a57cf.
 
+## REQ-025 — Modern dropdowns and model picker (2026-12-16)
+- Request (Relay, screenshots of Switch provider): "the model selectors and dropdowns are garbage too". The model field was an `<input list>` whose unstyled browser datalist popup covered the dialog title. Provider and Permissions were stock selects. The same request asked for Android parity and auto-update, which are handed to REQ-026 (a Relay-launched agent in `~/harnessrc-android`, branch `feat/android-parity`).
+- Design:
+  - `apps/web/src/selectMenu.ts`, installed once from `main.tsx`. With a mouse (`pointer: fine`), every single-choice `<select>` opens a styled anchored listbox instead of the browser popup. Features:
+    - optgroup headers, a check on the selected option, disabled options, and `title` hints
+    - keyboard: arrows, Home/End, PageUp/PageDown, type-ahead, Enter/Space, Esc/Tab
+    - Esc closes only the menu, not the dialog it sits in
+  - The `<select>` stays the real control: picking sets its value and fires input/change, so React state, labels, form validation and the existing tests work unchanged. Touch screens keep the native picker.
+  - Closed state: one flat field look and an SVG chevron for every select.
+  - Switch provider: the datalist is gone. Model is a select of the profile's models plus "Custom model…", which reveals a Custom model ID field (the same pattern as New session).
+- Verify (2026-12-16):
+  - typecheck and eslint clean; `npm test` 279/279.
+  - Mock 4188, desktop, Switch provider with a 7-model Claude catalog:
+    - The menu lists all 7 plus Custom model….
+    - ArrowDown+Enter changed opus-5-5 → sonnet-5-5 and closed the menu.
+    - Custom model… shows the ID field.
+    - Esc closed the Permissions menu while the dialog stayed open.
+  - workbench-shell and mobile e2e: 63 passed. The 8 failures are the same baseline failures noted in REQ-023; the provider-swap test passes.
+  - Deployed 685e31f: health 200; node_modules is a real directory; the shipped CSS contains `select-menu`; rollback target ae98284.
+
+## REQ-027 — Searchable, sorted model menus (2026-12-16)
+- Request (Relay, screenshot of the New session Model menu): "There are like 900 models, no sorting, no filtering, very hard to select anything. All of the model selection menus are like this. Fix them."
+- Design (all in `selectMenu.ts`, so every select gets it: New session, Switch provider, session model, helper):
+  - Lists longer than 12 options open with a search field, focused. Each space-separated word must match, and the field shows a match count. Esc clears the query first, then closes the menu.
+  - Long lists are sorted with a numeric collator. "Default: …" stays pinned at the top and "Custom model…" at the bottom.
+  - When at least 25% of options contain `/` and there are no optgroups, rows are grouped under sticky provider headers (text before the first `/`), and each row shows the rest of the ID. Existing optgroups keep their order.
+  - On phones, long lists now open the same searchable sheet (full width) instead of the native picker. Short lists keep the native picker. The menu repositions when the window or keyboard resizes instead of closing.
+- Verify (2026-12-16):
+  - typecheck, eslint and prettier clean; `npm test` 279/279.
+  - Mock 4188 with a 904-model catalog:
+    - In Switch provider, "gpt 6.1" filters to 1 match, and "qwen38"+Enter picks fred/qwen38-27b-gsq-3090.
+    - The sticky header is opaque while scrolling (list top padding removed).
+    - New session works on desktop (click) and on Pixel 7 (tap): the search is focused, Default is pinned first, and a pick sets the value.
+  - workbench-shell and mobile e2e: 63 passed; the same 8 baseline failures.
+  - Deployed ccc98d1: health 200; node_modules is a real directory; the shipped CSS contains `select-menu-search`; rollback target 685e31f.
+
 ## REQ-026 — Android parity with REQ-020..025 and in-app auto-update (2026-12-16)
 - Request (main session brief): bring the native app to parity with the web changes REQ-020..025, and add auto-update. Gateway endpoints, build-script publish, a PackageInstaller install, never downgrade. Work in the `feat/android-parity` worktree only; no deploy.
 - Design, app parity (first built as 0.1.43 / code 44; shipped as 0.1.52 / code 53, see the merge stamp below):

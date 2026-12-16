@@ -1,6 +1,7 @@
 import { applyPreferences } from './preferences.tsx';
 import { prepareMobileHistory } from './navigation.ts';
 import { trackViewport } from './viewport.ts';
+import { installSelectMenus } from './selectMenu.ts';
 import './install.ts';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -15,6 +16,7 @@ document.documentElement.dataset.theme = savedTheme;
 document.documentElement.dataset.accent = localStorage.getItem('relay-accent') ?? 'teal';
 applyPreferences();
 trackViewport();
+installSelectMenus();
 const client = new QueryClient({
   defaultOptions: { queries: { retry: false, refetchOnWindowFocus: true } },
 });
