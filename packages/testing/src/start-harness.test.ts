@@ -126,3 +126,27 @@ test('narrow Claude panes require an empty prompt and stable native identity', a
   fresh = { ...agent, terminal_id: 'different' };
   assert.equal(await harnessReady(c as any, agent), false);
 });
+
+test('Codex without a Herdr readiness flag is ready once its prompt is on screen', async () => {
+  const agent = {
+    agent: 'codex',
+    agent_status: 'idle',
+    agent_session: { value: 'thread-1' },
+    pane_id: 'pane',
+    terminal_id: 'term',
+  };
+  const client = (text: string) => ({
+    request: async (method: string) => (method === 'pane.read' ? { read: { text } } : { agent }),
+  });
+  const screen = '  permissions: YOLO mode\n\n› Ask Codex to do anything\n\n  model · ~/work\n';
+  assert.equal(await harnessReady(client(screen) as any, agent), true);
+  assert.equal(await harnessReady(client('  Loading…\n') as any, agent), false);
+  assert.equal(
+    await harnessReady(client(screen) as any, { ...agent, agent_status: 'working' }),
+    false,
+  );
+  assert.equal(
+    await harnessReady(client(screen) as any, { ...agent, agent_session: undefined }),
+    false,
+  );
+});

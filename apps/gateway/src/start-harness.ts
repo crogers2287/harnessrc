@@ -59,8 +59,8 @@ export async function startHarness(client: HerdrClient, provider: string, start:
   throw new Error('CFRproxy launch was not confirmed; check the session before retrying');
 }
 
-// Herdr's narrow-pane OSC detection can omit interactive_ready even when
-// Claude has rendered its empty input prompt. Require both native identity
+// Herdr's OSC detection can omit interactive_ready even when Claude or Codex has
+// rendered its input prompt (Herdr 0.9.5 never sets it for Codex). Require both native identity
 // and idle state, then check the actual bottom-of-screen prompt.
 export async function harnessReady(client: HerdrClient, agent: any) {
   if (agent.agent === 'claude' && !agent.agent_session && agent.agent_status === 'blocked') {
@@ -81,7 +81,7 @@ export async function harnessReady(client: HerdrClient, agent: any) {
   }
   if (agent.interactive_ready !== undefined) return agent.interactive_ready === true;
   if (
-    agent.agent !== 'claude' ||
+    !['claude', 'codex'].includes(agent.agent) ||
     !agent.agent_session?.value ||
     !['idle', 'done'].includes(agent.agent_status)
   )
@@ -92,7 +92,9 @@ export async function harnessReady(client: HerdrClient, agent: any) {
     lines: 12,
   });
   // Newer Claude builds fill the empty prompt with a dimmed `Try "…"` suggestion.
-  if (!/^\s*❯\s*(?:Try "[^"\n]*")?\s*$/m.test(read?.text ?? '')) return false;
+  // Codex shows `›` followed by a dimmed placeholder such as "Ask Codex to do anything".
+  const prompt = agent.agent === 'codex' ? /^\s*›(?:\s|$)/m : /^\s*❯\s*(?:Try "[^"\n]*")?\s*$/m;
+  if (!prompt.test(read?.text ?? '')) return false;
   const { agent: fresh } = await client.request('agent.get', { target: agent.pane_id });
   return (
     fresh.terminal_id === agent.terminal_id &&
