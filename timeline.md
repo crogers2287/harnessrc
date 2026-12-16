@@ -208,3 +208,4 @@ Request: "add a button that lets us run /compact instantly, basically it will en
   - typecheck OK; eslint/prettier clean on touched files; `npm test` passes, including new launch test "restart resumes the exact Claude conversation…" (resume args, no prompt, refused beside a live owner).
   - Mock 4188 script: archived Atlas API right-click shows "Quick restart" and "Restart with new settings…". The second option opens `/?view=new` with the folder prefilled; Back returns to the session.
   - Quick restart was not run against a real harness in the mock (the mock cannot launch).
+  - Deployed f4cc0ef: health 200; node_modules is a real directory; rollback target a850694.
