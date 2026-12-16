@@ -1,6 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { MoreHorizontal, Pin, Pencil, Archive, RotateCcw, X, Square, Info } from 'lucide-react';
+import {
+  MoreHorizontal,
+  Pin,
+  Pencil,
+  Archive,
+  RotateCcw,
+  X,
+  Square,
+  Info,
+  Play,
+  SlidersHorizontal,
+} from 'lucide-react';
 import { api } from '@harnessrc/client-sdk';
 import { ProviderSwap } from './ProviderSwap.tsx';
 import type { SessionView } from '@harnessrc/protocol';
@@ -116,6 +127,43 @@ export function SessionActions({
       close();
     },
   });
+  const relaunch = useMutation({
+    mutationFn: () =>
+      api<{ status: string; diagnostic?: string; mode: 'resume' | 'fresh' }>(
+        `/api/sessions/${s.id}/relaunch`,
+        { method: 'POST', body: JSON.stringify({ requestId: crypto.randomUUID() }) },
+      ),
+    onSuccess: async (receipt) => {
+      await query.invalidateQueries({ queryKey: ['sessions'] });
+      if (receipt.status === 'started') close();
+    },
+  });
+  // Saved, closed or ended sessions can be started again from their folder.
+  const restartable = s.canManage && (s.archived || !s.connected || s.status === 'ended');
+  const relaunchWithSettings = () => {
+    sessionStorage.removeItem('relay-launch-pending');
+    sessionStorage.setItem(
+      'relay-launch-draft',
+      JSON.stringify({
+        requestId: crypto.randomUUID(),
+        profileId: '',
+        cwd: s.cwd,
+        name: sessionLabel(s),
+        model: '',
+        prompt: '',
+        // Keep the old harness selected even when its conversation cannot be resumed.
+        resumeHarness: s.harness,
+        ...(['claude', 'codex'].includes(s.harness) &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s.nativeSessionId)
+          ? { resume: s.nativeSessionId, resumeOn: true }
+          : {}),
+      }),
+    );
+    // A new history entry, so Back returns here; App's popstate handler reads the route.
+    history.pushState({}, '', '/?view=new');
+    dispatchEvent(new PopStateEvent('popstate'));
+    close();
+  };
   useEffect(() => {
     const previous = document.activeElement as HTMLElement;
     dialog.current?.showModal();
@@ -178,6 +226,21 @@ export function SessionActions({
       {mode === 'menu' ? (
         <div className="session-action-list">
           {extra}
+          {restartable && (
+            <>
+              <button disabled={relaunch.isPending} onClick={() => relaunch.mutate()}>
+                <Play size={20} /> {relaunch.isPending ? 'Restarting…' : 'Quick restart'}
+              </button>
+              <button disabled={relaunch.isPending} onClick={relaunchWithSettings}>
+                <SlidersHorizontal size={20} /> Restart with new settings…
+              </button>
+              {(relaunch.error || relaunch.data?.status === 'uncertain') && (
+                <p className="menu-note" role="alert">
+                  {relaunch.error?.message ?? relaunch.data?.diagnostic}
+                </p>
+              )}
+            </>
+          )}
           {s.canManage && (
             <>
               <button onClick={() => setMode('swap')}>

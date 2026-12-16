@@ -15,7 +15,7 @@ import { nativeFiles } from '@harnessrc/protocol';
 import { publishArtifact } from './artifacts.ts';
 import { VoiceService, MAX_VOICE_BYTES, voiceMimeSchema } from './voice.ts';
 import { sendMessage } from './messages.ts';
-import { ProviderSwaps } from './provider-swap.ts';
+import { ProviderSwaps, launchSettings } from './provider-swap.ts';
 import { ClaudeModels } from './claude-model.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { deliverSteer } from './steering.ts';
@@ -508,6 +508,71 @@ export async function createGateway(
     launchAdmin(req);
     return providerSwaps.restart(id, req.body, req.device.id);
   });
+  // Quick restart of a saved or closed session with the settings it was launched with:
+  // resume the exact native conversation when Claude Code / Codex can, else start fresh in its folder.
+  app.post(
+    '/api/sessions/:id/relaunch',
+    { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
+    async (req) => {
+      const { id } = req.params as { id: string };
+      const { requestId } = z.object({ requestId: z.uuid() }).strict().parse(req.body);
+      check(req, id, true);
+      launchAdmin(req);
+      const s = store.session(id);
+      if (!s.cwd)
+        throw Object.assign(new Error('This session has no known folder to restart in'), {
+          statusCode: 409,
+        });
+      const saved = launchSettings(store, s);
+      let profileId = saved.profileId;
+      try {
+        if (profileId) launcher.profile(profileId);
+      } catch {
+        profileId = undefined;
+      }
+      // Sessions Relay did not start: use the first profile for the same harness on the same host.
+      profileId ??= (await launcher.catalog({ hostId: s.hostId, harness: s.harness })).find(
+        (p) => p.hostId === s.hostId && p.harness === s.harness,
+      )?.id;
+      if (!profileId)
+        throw Object.assign(
+          new Error('No launch profile matches this session. Use "Relaunch with new settings".'),
+          { statusCode: 409 },
+        );
+      const resume =
+        ['claude', 'codex'].includes(s.harness) &&
+        s.nativeSessionKind === 'id' &&
+        z.uuid().safeParse(s.nativeSessionId).success
+          ? s.nativeSessionId
+          : undefined;
+      const name = (s.sessionName || s.project || 'Restarted session').slice(0, 80);
+      const receipt = await launcher.launch(
+        {
+          requestId,
+          profileId,
+          cwd: s.cwd,
+          name,
+          model: saved.model ?? '',
+          ...(saved.permission ? { permission: saved.permission, permissionConfirmed: true } : {}),
+          ...(resume ? { resume } : {}),
+          restart: true,
+          prompt: ['dsh', 'zcode'].includes(s.harness)
+            ? `Continue the work from the previous session "${name}" in this folder.`
+            : '',
+        },
+        req.device.id,
+      );
+      if (resume && receipt.status === 'started')
+        store.db.prepare('UPDATE session_preferences SET archived=0 WHERE session_id=?').run(id);
+      store.audit(req.device.id, 'session.relaunch', id, { requestId, resumed: !!resume });
+      if (runtime.dshHosts.has(receipt.hostId))
+        void runtime.dshHosts.get(receipt.hostId)!.refresh();
+      else if (runtime.zcodeHosts.has(receipt.hostId))
+        void runtime.zcodeHosts.get(receipt.hostId)!.refresh();
+      else void runtime.refresh(receipt.hostId);
+      return { ...receipt, mode: resume ? 'resume' : 'fresh' };
+    },
+  );
   // Draft a continuation for any harness. Nothing launches here; the client
   // edits the prompt and starts the new session through /api/launch.
   app.post(

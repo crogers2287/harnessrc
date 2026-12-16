@@ -813,3 +813,72 @@ test('all Codex profiles enforce the context ceiling without raising smaller mod
     store.close();
   }
 });
+
+test('restart resumes the exact Claude conversation without a first message, and never beside a live owner', async () => {
+  const store = new Store(':memory:');
+  const client = new HerdrClient('fred', '/unused');
+  client.host.connected = true;
+  const resume = randomUUID();
+  let name = '';
+  let live = false;
+  const calls: { method: string; params: any }[] = [];
+  client.snapshot = async () =>
+    ({ agents: live ? [{ agent_session: { kind: 'id', value: resume } }] : [] }) as any;
+  client.request = async (method, params: any) => {
+    calls.push({ method, params });
+    if (method === 'tab.create') return { root_pane: { pane_id: 'p', terminal_id: 'term' } };
+    if (method === 'agent.start') {
+      name = params.name;
+      return {};
+    }
+    if (method === 'agent.get')
+      return {
+        agent: {
+          name,
+          terminal_id: 'term',
+          pane_id: 'p',
+          agent: 'claude',
+          agent_session: { kind: 'id', value: resume },
+          interactive_ready: true,
+        },
+      };
+    if (method === 'pane.read') return { read: { text: '' } };
+    throw new Error(`Unexpected mutation: ${method}`);
+  };
+  const profile = launchProfileSchema.parse({
+    id: 'claude',
+    hostId: 'fred',
+    label: 'Claude',
+    harness: 'claude',
+    workspaceId: 'w',
+    roots: [tmpdir()],
+    args: ['--verbose'],
+  });
+  const launcher = new Launcher(store, [profile], new Map([['fred', client]]));
+  const request = {
+    requestId: randomUUID(),
+    profileId: 'claude',
+    cwd: tmpdir(),
+    name: 'Saved work',
+    model: '',
+    prompt: '',
+    resume,
+    restart: true as const,
+  };
+  try {
+    const receipt = await launcher.launch(request, 'device');
+    assert.equal(receipt.status, 'started', receipt.diagnostic);
+    const start = calls.find((c) => c.method === 'agent.start')!;
+    assert.deepEqual(start.params.args.slice(0, 3), ['--resume', resume, '--verbose']);
+    assert.ok(!calls.some((c) => c.method === 'agent.prompt'));
+    live = true;
+    const count = calls.length;
+    await assert.rejects(
+      launcher.launch({ ...request, requestId: randomUUID() }, 'device'),
+      /already open/,
+    );
+    assert.ok(!calls.slice(count).some((c) => c.method === 'tab.create'));
+  } finally {
+    store.close();
+  }
+});

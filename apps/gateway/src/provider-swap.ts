@@ -49,6 +49,29 @@ export function launchProfileId(store: Runtime['store'], s: Session): string | u
     .get(s.terminalId, s.nativeSessionId);
   return launchRow ? JSON.parse(String(launchRow.body)).profileId : undefined;
 }
+/** Profile, model and permissions this exact native owner was last started with, if Relay started it. */
+export function launchSettings(
+  store: Runtime['store'],
+  s: Session,
+): { profileId?: string; model?: string; permission?: string } {
+  const swapRow = store.db
+    .prepare(
+      "SELECT fingerprint,receipt FROM provider_swaps WHERE session_id=? AND json_extract(receipt,'$.terminalId')=? AND json_extract(receipt,'$.status')='started' ORDER BY created_at DESC LIMIT 1",
+    )
+    .get(s.id, s.terminalId);
+  if (swapRow) {
+    const { profileId, model } = JSON.parse(String(swapRow.receipt));
+    return { profileId, model, permission: JSON.parse(String(swapRow.fingerprint)).permission };
+  }
+  const launchRow = store.db
+    .prepare(
+      "SELECT body FROM launches WHERE json_extract(receipt,'$.terminalId')=? AND json_extract(receipt,'$.status')='started' ORDER BY created_at DESC LIMIT 1",
+    )
+    .get(s.terminalId);
+  if (!launchRow) return {};
+  const { profileId, model, permission } = JSON.parse(String(launchRow.body));
+  return { profileId, model: model || undefined, permission };
+}
 /** Herdr is the only lifecycle owner. A replacement never starts before the old owner exits. */
 export class ProviderSwaps {
   constructor(

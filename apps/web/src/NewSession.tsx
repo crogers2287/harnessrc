@@ -43,6 +43,10 @@ type Draft = {
   agentPreset?: string;
   permission?: string;
   permissionConfirmed?: boolean;
+  /** Restart of a saved session: its native conversation, resumable by the same harness. */
+  resume?: string;
+  resumeHarness?: string;
+  resumeOn?: boolean;
 };
 const labels: Record<string, string> = {
   claude: 'Claude Code',
@@ -93,7 +97,11 @@ export function NewSession({
     refetchInterval: 30000,
   });
   const list = profiles.data?.profiles ?? [];
-  const profile = list.find((p) => p.id === draft.profileId) ?? list[0];
+  const profile =
+    list.find((p) => p.id === draft.profileId) ??
+    list.find((p) => p.harness === draft.resumeHarness && p.connected) ??
+    list[0];
+  const resuming = !!draft.resume && !!draft.resumeOn && profile?.harness === draft.resumeHarness;
   const folders = useQuery<Folders>({
     queryKey: ['folders', profile?.id, folderPath],
     queryFn: () =>
@@ -154,12 +162,14 @@ export function NewSession({
   }, [sessions, receipt, opened]);
   const launch = useMutation({
     mutationFn: async () => {
+      const { resume, resumeHarness: _h, resumeOn: _o, ...rest } = draft;
       const request = {
-        ...draft,
+        ...rest,
+        ...(resuming && resume ? { resume } : {}),
         profileId: profile!.id,
         name: draft.name.trim() || draft.cwd.split('/').filter(Boolean).at(-1) || 'New session',
       };
-      setDraft(request);
+      setDraft((d) => ({ ...d, profileId: request.profileId, name: request.name }));
       setAttempted(true);
       sessionStorage.setItem('relay-launch-pending', draft.requestId);
       return api<Receipt>('/api/launch', { method: 'POST', body: JSON.stringify(request) });
@@ -498,11 +508,23 @@ export function NewSession({
                     Use these permissions for the new session
                   </label>
                 )}
+                {draft.resume && profile.harness === draft.resumeHarness && (
+                  <label className="confirm-choice">
+                    <input
+                      type="checkbox"
+                      checked={!!draft.resumeOn}
+                      onChange={(e) => setDraft((d) => ({ ...d, resumeOn: e.target.checked }))}
+                    />
+                    Continue the previous conversation
+                  </label>
+                )}
                 <label>
-                  First message
+                  <span>
+                    First message{resuming && <span className="optional"> (optional)</span>}
+                  </span>
                   <textarea
                     rows={3}
-                    required
+                    required={!resuming}
                     maxLength={32000}
                     value={draft.prompt}
                     placeholder="What would you like to work on?"
@@ -568,7 +590,7 @@ export function NewSession({
                     frozen ||
                     !profile.connected ||
                     !draft.cwd ||
-                    !draft.prompt.trim() ||
+                    (!resuming && !draft.prompt.trim()) ||
                     (custom && !draft.model)
                   }
                   type="submit"

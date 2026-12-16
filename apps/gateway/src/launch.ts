@@ -4,6 +4,7 @@ import { acceptClaudeResumeTrust } from './claude-resume-trust.ts';
 import type { DshHost } from './dsh-host.ts';
 import type { ZcodeHost } from './zcode-host.ts';
 import { CodexDaemon } from '../../../packages/adapters/src/codex-daemon.ts';
+import { resumeCodexProvider } from './codex-provider-resume.ts';
 import { realpath, readdir, stat, mkdir, open } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
@@ -60,9 +61,17 @@ export const launchRequestSchema = z
     permission: z.string().max(160).optional(),
     permissionConfirmed: z.boolean().optional(),
     agentPreset: z.string().min(1).max(160).optional(),
-    prompt: z.string().trim().min(1).max(32000),
+    prompt: z.string().trim().max(32000).default(''),
+    /** Resume this exact native Claude Code / Codex conversation instead of starting a new one. */
+    resume: z.uuid().optional(),
+    /** Restart of a saved session: start without a first instruction. */
+    restart: z.literal(true).optional(),
   })
-  .strict();
+  .strict()
+  .refine((v) => v.prompt || v.resume || v.restart, {
+    message: 'Write a first instruction',
+    path: ['prompt'],
+  });
 export type LaunchRequest = z.infer<typeof launchRequestSchema>;
 export type LaunchReceipt = {
   requestId: string;
@@ -448,6 +457,15 @@ export class Launcher {
     )
       throw new Error('Host is disconnected');
     const { resolved } = await this.directory(p.id, input.cwd);
+    if (!input.prompt && ['zcode', 'dsh'].includes(p.harness))
+      throw new Error('Write a first instruction for this harness');
+    if (input.resume) {
+      if (!['claude', 'codex'].includes(p.harness) || !client)
+        throw new Error('Only Claude Code and Codex conversations can be resumed');
+      // Never start a second owner for a conversation that is still open in a pane.
+      if ((await client.snapshot()).agents.some((a) => a.agent_session?.value === input.resume))
+        throw new Error('This conversation is already open in another pane');
+    }
     if (
       input.model &&
       (!/^[a-zA-Z0-9][a-zA-Z0-9._:/@+-]*$/.test(input.model) ||
@@ -566,28 +584,47 @@ export class Launcher {
         // Allocate a NEW native thread only. Its first and only interactive CLI is
         // subsequently launched by Herdr; never resume or replace an existing owner.
         const native = new CodexDaemon(socket);
-        try {
-          const { thread } = await native.request('thread/start', {
-            cwd: resolved,
-            model: selectedModel,
-            modelProvider: p.codexProvider,
-            config: {
-              ...(await this.codexConfiguration(p, selectedModel ?? '')),
-              ...(instructions ? { developer_instructions: instructions } : {}),
-            },
-            ephemeral: false,
-            ...(permission?.sandbox ? { sandbox: permission.sandbox } : {}),
-            ...(permission?.approvalPolicy ? { approvalPolicy: permission.approvalPolicy } : {}),
-          });
-          receipt.nativeSessionId = z.string().uuid().parse(thread.id);
-          save();
-          await native.request('thread/name/set', {
-            threadId: receipt.nativeSessionId,
-            name: input.name,
-          });
-        } finally {
-          native.close();
-        }
+        if (input.resume)
+          try {
+            const result = await resumeCodexProvider(native, input.resume, {
+              cwd: resolved,
+              model: selectedModel,
+              modelProvider: p.codexProvider ?? 'openai',
+              config: await this.codexConfiguration(p, selectedModel ?? ''),
+              excludeTurns: true,
+              ...(permission?.sandbox ? { sandbox: permission.sandbox } : {}),
+              ...(permission?.approvalPolicy ? { approvalPolicy: permission.approvalPolicy } : {}),
+            });
+            if (result.thread?.id !== input.resume)
+              throw new Error('Native resume identity was not confirmed');
+            receipt.nativeSessionId = input.resume;
+            save();
+          } finally {
+            native.close();
+          }
+        else
+          try {
+            const { thread } = await native.request('thread/start', {
+              cwd: resolved,
+              model: selectedModel,
+              modelProvider: p.codexProvider,
+              config: {
+                ...(await this.codexConfiguration(p, selectedModel ?? '')),
+                ...(instructions ? { developer_instructions: instructions } : {}),
+              },
+              ephemeral: false,
+              ...(permission?.sandbox ? { sandbox: permission.sandbox } : {}),
+              ...(permission?.approvalPolicy ? { approvalPolicy: permission.approvalPolicy } : {}),
+            });
+            receipt.nativeSessionId = z.string().uuid().parse(thread.id);
+            save();
+            await native.request('thread/name/set', {
+              threadId: receipt.nativeSessionId,
+              name: input.name,
+            });
+          } finally {
+            native.close();
+          }
       }
       const tab = await client.request(
         'tab.create',
@@ -609,8 +646,13 @@ export class Launcher {
               ...(receipt.nativeSessionId
                 ? ['resume', receipt.nativeSessionId, '--remote', `unix://${socket}`]
                 : []),
+              ...(!receipt.nativeSessionId && input.resume
+                ? p.harness === 'claude'
+                  ? ['--resume', input.resume]
+                  : ['resume', input.resume]
+                : []),
               ...(receipt.nativeSessionId ? [] : p.args),
-              ...(!receipt.nativeSessionId && instructions
+              ...(!receipt.nativeSessionId && !input.resume && instructions
                 ? p.harness === 'claude'
                   ? ['--append-system-prompt', instructions]
                   : ['-c', `developer_instructions=${JSON.stringify(instructions)}`]
@@ -654,8 +696,8 @@ export class Launcher {
           if (acceptedTrust && !agent.agent_session) {
             if (attempt >= 100) throw new Error('Claude startup identity not confirmed');
           } else if (
-            receipt.nativeSessionId &&
-            agent.agent_session?.value !== receipt.nativeSessionId
+            (receipt.nativeSessionId ?? input.resume) &&
+            agent.agent_session?.value !== (receipt.nativeSessionId ?? input.resume)
           ) {
             if (attempt >= 100) throw new Error('Native launch identity not confirmed');
           } else break;
@@ -717,16 +759,19 @@ export class Launcher {
             state.modelProvider !== (p.codexProvider ?? 'openai')
           )
             throw new Error('Native launch provider/model was not confirmed');
-          const result = await native.request('turn/start', {
-            threadId: receipt.nativeSessionId,
-            clientUserMessageId: input.requestId,
-            input: [{ type: 'text', text: input.prompt }],
-          });
-          if (!result.turn?.id) throw new Error('Native first turn was not confirmed');
+          if (input.prompt) {
+            const result = await native.request('turn/start', {
+              threadId: receipt.nativeSessionId,
+              clientUserMessageId: input.requestId,
+              input: [{ type: 'text', text: input.prompt }],
+            });
+            if (!result.turn?.id) throw new Error('Native first turn was not confirmed');
+          }
         } finally {
           native.close();
         }
-      } else await client.request('agent.prompt', { target, text: input.prompt }, 15000);
+      } else if (input.prompt)
+        await client.request('agent.prompt', { target, text: input.prompt }, 15000);
       receipt.status = 'started';
     } catch (error) {
       // Native errors can contain command environments. Return a fixed, non-secret diagnostic.

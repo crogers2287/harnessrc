@@ -196,3 +196,15 @@ Request: "add a button that lets us run /compact instantly, basically it will en
   - e2e 4187: workbench-shell 2/2, panels 5/6, mobile "composer exposes native token counters" passes.
   - panels "sessions open from the sidebar without a tab strip" fails the same way at HEAD 3ad896d (checked in a clean worktree), so it is not caused by this change.
   - Mock 4188 script: Think menu anchored above its button; Back with the menu open → 0 dialogs open and the same URL; outside click and Esc close the menus; ⋯ menu is 248px.
+
+## REQ-021 — Quick restart and restart-with-new-settings for saved sessions (2026-12-15)
+- Request (Relay hook): right-click a saved or archived session → quick restart that relaunches the same conversation when it can; otherwise starts a new session in the same folder with the same settings. Also add a menu option to relaunch with new harness settings.
+- Design:
+  - `POST /api/sessions/:id/relaunch` reuses the last launch settings from `provider_swaps` or `launches`: profile, model and permission. If the profile is gone, it uses the same harness on the same host.
+  - Claude/Codex sessions with a UUID native id resume the same conversation (`--resume <id>` / Codex `thread/resume`), so they keep the same session row and history, and the session leaves the archive. Otherwise it starts fresh in the same folder.
+  - The launcher refuses a resume when the conversation is already open in another pane. The first message is optional when resuming or restarting.
+  - "Restart with new settings…" opens New session with the folder, name and harness prefilled, plus a "Continue the previous conversation" checkbox (Claude/Codex).
+- Verify (2026-12-15):
+  - typecheck OK; eslint/prettier clean on touched files; `npm test` passes, including new launch test "restart resumes the exact Claude conversation…" (resume args, no prompt, refused beside a live owner).
+  - Mock 4188 script: archived Atlas API right-click shows "Quick restart" and "Restart with new settings…". The second option opens `/?view=new` with the folder prefilled; Back returns to the session.
+  - Quick restart was not run against a real harness in the mock (the mock cannot launch).
