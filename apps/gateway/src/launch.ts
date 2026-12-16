@@ -14,6 +14,11 @@ import { z } from 'zod';
 import type { Store } from '@harnessrc/storage';
 import { HerdrError, type HerdrClient } from '@harnessrc/herdr';
 
+/** Herdr reports Agampo (pi) sessions by transcript path, `<ts>_<id>.jsonl`; resume uses the id. */
+export function sameNativeSession(value: string | undefined, id: string): boolean {
+  return !!value && (value === id || value.endsWith(`_${id}.jsonl`));
+}
+
 // Profiles are trusted host configuration. Clients choose IDs, never commands or environment.
 export const launchProfileSchema = z.object({
   id: z.string().regex(/^[a-z0-9-]+$/),
@@ -462,7 +467,7 @@ export class Launcher {
       if (!['claude', 'codex', 'pi'].includes(p.harness) || !client)
         throw new Error('Only Claude Code, Codex and Agampo conversations can be resumed');
       // Never start a second owner for a conversation that is still open in a pane.
-      if ((await client.snapshot()).agents.some((a) => a.agent_session?.value === input.resume))
+      if ((await client.snapshot()).agents.some((a) => sameNativeSession(a.agent_session?.value, input.resume!)))
         throw new Error('This conversation is already open in another pane');
     }
     if (
@@ -728,7 +733,7 @@ export class Launcher {
         } else if (agent.agent === p.harness && (await harnessReady(client, agent))) {
           if (acceptedTrust && !agent.agent_session) {
             if (attempt >= 100) throw new LaunchCheck('Claude startup identity not confirmed');
-          } else if (expected && agent.agent_session?.value !== expected) {
+          } else if (expected && !sameNativeSession(agent.agent_session?.value, expected)) {
             if (attempt >= 100) throw new LaunchCheck('Native launch identity not confirmed');
           } else break;
         }

@@ -916,7 +916,8 @@ test('Agampo (pi) launches pin the cfrproxy provider, pass the model, and resume
           terminal_id: 'term',
           pane_id: 'p',
           agent: 'pi',
-          agent_session: { kind: 'id', value: resume },
+          // Herdr's pi integration reports the transcript path, not the bare id.
+          agent_session: { kind: 'path', value: `/s/2026-12-16T05-47-05-606Z_${resume}.jsonl` },
           interactive_ready: true,
         },
       };

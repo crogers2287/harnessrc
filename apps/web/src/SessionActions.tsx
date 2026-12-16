@@ -140,6 +140,12 @@ export function SessionActions({
   });
   // Saved, closed or ended sessions can be started again from their folder.
   const restartable = s.canManage && (s.archived || !s.connected || s.status === 'ended');
+  // Agampo (pi) sessions are identified by transcript path; resume takes the id from its name.
+  const resumeId = ['claude', 'codex', 'pi'].includes(s.harness)
+    ? (s.harness === 'pi' ? /_([0-9a-f-]{36})\.jsonl$/i.exec(s.nativeSessionId)?.[1] : s.nativeSessionId)
+    : undefined;
+  const resumable =
+    !!resumeId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(resumeId);
   const relaunchWithSettings = () => {
     sessionStorage.removeItem('relay-launch-pending');
     sessionStorage.setItem(
@@ -153,10 +159,7 @@ export function SessionActions({
         prompt: '',
         // Keep the old harness selected even when its conversation cannot be resumed.
         resumeHarness: s.harness,
-        ...(['claude', 'codex', 'pi'].includes(s.harness) &&
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s.nativeSessionId)
-          ? { resume: s.nativeSessionId, resumeOn: true }
-          : {}),
+        ...(resumable ? { resume: resumeId, resumeOn: true } : {}),
       }),
     );
     // A new history entry, so Back returns here; App's popstate handler reads the route.

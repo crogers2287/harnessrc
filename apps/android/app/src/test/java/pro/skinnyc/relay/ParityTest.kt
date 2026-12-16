@@ -73,6 +73,9 @@ class ParityTest {
         assertFalse(dsh.has("resumeOn"))
         val unbound = restartDraft(Session(json("id" to "s3", "harness" to "codex", "nativeSessionId" to "unbound:x")))
         assertFalse(unbound.has("resume"))
+        val agampo = restartDraft(Session(json("id" to "s4", "harness" to "pi", "nativeSessionId" to "/a/sessions/--w--/2026-12-16T05-47-05-606Z_$id.jsonl")))
+        assertEquals(id, agampo.str("resume"))
+        assertTrue(agampo.optBoolean("resumeOn"))
     }
 
     @Test fun restartableMatchesWeb() {

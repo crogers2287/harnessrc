@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 private val uuid = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", RegexOption.IGNORE_CASE)
+private val piSessionId = Regex("_([0-9a-f-]{36})\\.jsonl$", RegexOption.IGNORE_CASE)
 
 /** Saved, closed or ended sessions can be started again from their folder (web SessionActions). */
 val Session.restartable
@@ -24,7 +25,9 @@ val Session.restartable
 
 /** The launch draft "Restart with new settings" hands to the new-session form; same fields as the web. */
 fun restartDraft(s: Session, requestId: String = UUID.randomUUID().toString()): JSONObject {
-    val native = s.data.str("nativeSessionId")
+    val raw = s.data.str("nativeSessionId")
+    // Agampo (pi) sessions are identified by transcript path; resume takes the id from its name.
+    val native = if (s.harness == "pi") piSessionId.find(raw)?.groupValues?.get(1) ?: raw else raw
     return json(
         "requestId" to requestId,
         "profileId" to "",
@@ -34,8 +37,8 @@ fun restartDraft(s: Session, requestId: String = UUID.randomUUID().toString()): 
         "prompt" to "",
         // Keep the old harness selected even when its conversation cannot be resumed.
         "resumeHarness" to s.harness,
-        "resume" to native.takeIf { s.harness in listOf("claude", "codex") && uuid.matches(it) },
-        "resumeOn" to (s.harness in listOf("claude", "codex") && uuid.matches(native)).takeIf { it },
+        "resume" to native.takeIf { s.harness in listOf("claude", "codex", "pi") && uuid.matches(it) },
+        "resumeOn" to (s.harness in listOf("claude", "codex", "pi") && uuid.matches(native)).takeIf { it },
     )
 }
 

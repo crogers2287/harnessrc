@@ -28,7 +28,7 @@ data class Session(val data: JSONObject) {
             "claude" -> "Claude Code"
             "codex" -> "Codex"
             "omp" -> "OMP"
-            "pi" -> "Pi"
+            "pi" -> "Agampo"
             else -> harness.replaceFirstChar { it.uppercase() }
         }
     val profile = data.str("agentPreset")

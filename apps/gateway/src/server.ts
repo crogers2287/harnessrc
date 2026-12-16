@@ -558,11 +558,16 @@ export async function createGateway(
           new Error('No launch profile matches this session. Use "Relaunch with new settings".'),
           { statusCode: 409 },
         );
+      // Agampo (pi) sessions are bound by transcript path; resume takes the id from its name.
+      const nativeId =
+        s.harness === 'pi' && s.nativeSessionKind === 'path'
+          ? /_([0-9a-f-]{36})\.jsonl$/i.exec(s.nativeSessionId)?.[1]
+          : s.nativeSessionKind === 'id'
+            ? s.nativeSessionId
+            : undefined;
       const resume =
-        ['claude', 'codex', 'pi'].includes(s.harness) &&
-        s.nativeSessionKind === 'id' &&
-        z.uuid().safeParse(s.nativeSessionId).success
-          ? s.nativeSessionId
+        ['claude', 'codex', 'pi'].includes(s.harness) && z.uuid().safeParse(nativeId).success
+          ? nativeId
           : undefined;
       const name = (s.sessionName || s.project || 'Restarted session').slice(0, 80);
       const receipt = await launcher.launch(
