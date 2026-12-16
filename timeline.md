@@ -376,3 +376,26 @@ Request: "can we make our app work better with agent teams, agents, and swarms? 
 ### REQ-014 — Android: terminal-only prompt card (2026-12-14)
 - Pairs with gateway `GET /api/sessions/:id/terminal-prompt` (harnessrc-pistudio branch feat/terminal-prompt). When the selected session is `blocked`, `herdr-cli` and has no open interaction, `TerminalPromptCard` (TerminalPrompt.kt) sits above the composer: "Waiting on a prompt in the terminal", the read-only screen in a monospace block (vertical + horizontal scroll, pinned to the bottom, refreshed every 3 s while the app is started), the hint "Press Esc, then send your answer as a normal message." and an "Esc (cancel prompt)" button using the existing `/esc` command (draft preserved). A 404 or failure hides the card.
 - Version 0.1.49 (versionCode 50).
+
+## REQ-028 — First message optional, and delivered when given (2026-12-16)
+- Request (Relay): "I sent my first message… when I started the session it did not send it, it just sat there. This should be optional… if I type the prompt there and I send it, it should go with it."
+- Cause: every Codex-on-CFRproxy launch (3 of 3) ended `uncertain`. Herdr 0.9.5 never sets `interactive_ready` for Codex, and `harnessReady` only had a screen-check fallback for Claude. The ready loop timed out after about 20 s, before `turn/start`, so the thread existed but the message was never sent.
+- Fix:
+  - `start-harness.ts`: a Codex agent is ready when it is idle, has its native session, and shows the `›` prompt.
+  - `launch.ts`: launch failures now name the step and the fixed check message, in the receipt and the journal (`launch <id> stopped at <step>: <check>`). Native error text is still never shown.
+  - The first message is optional: the schema no longer requires it, and the form marks it "(optional)". DSH and Z.ai still require one, because they create the session with it.
+- Verify (2026-12-16):
+  - typecheck and eslint clean; `npm test` 281/281, including new tests for the Codex readiness fallback and launching without a first message.
+  - Live (deployed cd1a552, then 38db51d), with the same Codex · CFRproxy · randy/q4-a3b-pool settings:
+    - Before the fix, the launch stopped at "ready: Agent did not become ready".
+    - After the fix, the launch reached `started`, the thread's first turn completed, and the agent replied "OK". Both test panes were closed.
+  - Mock: the New session form shows "First message (optional)".
+  - Deployed 38db51d: health 200; node_modules is a real directory; rollback target ccc98d1.
+
+## REQ-029 — Agampo (Pi) as a Relay harness with the cfrproxy model selector (2026-12-16)
+- Request (Relay): "get [agampo] setup the same way in relay as a harness, same style model selector as the other cfrproxy selectors, harness features need to match the others in both our web and android apps".
+- Herdr: `herdr integration install pi` wrote `~/agampo-harness/agent/extensions/herdr-agent-state.ts` (via the `~/.pi/agent` symlink); status went from "not installed" to "current (v9)". Herdr can now report session id and readiness.
+- Gateway (feat/agampo-harness): `pi` harness gets the JSONL transcript reader and terminal control like Claude/Codex/OMP. Pi files are `<ts>_<uuid>.jsonl` and use the OMP parser. New `transcripts.pi` root, default `~/.pi/agent/sessions`. Resume and restart use `--session <id>`, and instructions use `--append-system-prompt` (Pi's `-c` means continue). Web labels: `pi` shows as "Agampo", `omp` as "OMP".
+- Live profile `agampo` (harness `pi`, provider "Agampo · CFRproxy", `args --provider cfrproxy`, `modelsEndpoint` cfrproxy `/v1/models`, default `randy/q4-a3b-pool`, custom model allowed). Agampo accepts catalog ids outside its 17 configured models ("Using custom model id").
+- Android: there is no launch screen. Sessions, chat, terminal and capabilities come from the server, and `Protocol.kt` already labels `pi`.
+- Verified: typecheck, lint, tests 283/283 (new: pi transcript resolve and read; pi launch args and `--session` resume).
