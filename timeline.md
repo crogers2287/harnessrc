@@ -251,3 +251,35 @@ Request: "add a button that lets us run /compact instantly, basically it will en
   - typecheck/eslint/prettier clean. New `provider-usage.test.ts`: six-provider parse, a test that no secret appears in the output and each key goes only to its own host, per-card errors (401, reshaped JSON, non-JSON, missing files), cache timing. `npm test` 279/279.
   - workbench-shell e2e 3/3, including the new Usage popover test (the mock uses fixture cards and never calls real providers).
   - Deployed ae98284: health 200; unauthenticated /api/provider-usage → 401; node_modules is a real directory; no errors in the journal; rollback target 02a57cf.
+
+## REQ-026 — Android parity with REQ-020..025 and in-app auto-update (2026-12-16)
+- Request (main session brief): bring the native app to parity with the web changes REQ-020..025, and add auto-update. Gateway endpoints, build-script publish, a PackageInstaller install, never downgrade. Work in the `feat/android-parity` worktree only; no deploy.
+- Design, app parity (0.1.43, versionCode 44):
+  - REQ-020: a long-press on a session row opens an anchored `SessionRowMenu` with 48dp items: restart, Switch provider, Rename, Pin, Hide, Stop turn. Stop turn opens the confirm dialog directly, with no full-height sheet.
+  - REQ-021: Quick restart posts `/relaunch {requestId}` and reuses the ID after a failure. "Restart with new settings…" seeds the launch draft (`resumeHarness`, `resume`, `resumeOn`). The launch form adds "Continue the previous conversation".
+  - REQ-022: the relaunch and swap bodies match the web's fields.
+  - REQ-023: the composer is one 14dp row that never wraps; pills shrink and ellipsize; Send/Stop is a 34dp round icon. Every other radius is 6dp (`Theme.kt` Shapes).
+  - REQ-024: a top-bar Usage icon opens an anchored popover of `/api/provider-usage` cards. `refresh=1` on open. Bars use warn ≥70 and high ≥90. Cards show resets-in, balances, a per-card error and "Updated".
+  - REQ-025: `Pickers.kt` `ChoiceField` is an anchored searchable dropdown; Model accepts a custom ID. The composer model, policy and mode menus are anchored.
+  - Platform gap: the web one-tap Compact (`/compact-now`) is not on Android; `/compact` stays in Quick shortcuts.
+- Design, auto-update:
+  - Gateway: `androidDir` config, defaulting to `dataDir/android`.
+  - `GET /api/android/latest` returns `{versionCode, versionName, sha256, size, url}`, or 404 when nothing is published or the manifest is legacy. `/api/android/apk` is `no-store`.
+  - `scripts/build-android.py --publish`:
+    - Auto-bumps versionCode to published+1 and refuses a code that is not higher.
+    - Writes `relay.apk` and `release.json` atomically.
+  - The app's `AppUpdater` checks on start and resume (30 min throttle) and from Settings → Check for updates.
+  - Download and verify:
+    - Downloads over the authenticated HTTPS client.
+    - Verifies size, sha256, package name and versionCode, and never installs a version that is not higher.
+  - Install:
+    - Uses a PackageInstaller session with `USER_ACTION_NOT_REQUIRED` on API 31+.
+    - The banner reads "Updating to vX…".
+    - It is silent only when Relay installed the current version; otherwise Android asks for confirmation.
+- Verify (2026-12-16, worktree only; not deployed or published):
+  - `npm run typecheck` and `npm run lint` are clean. `npm test` 280/280, including the new `/api/android/latest` tests.
+  - `:app:testDebugUnitTest` 40/40, including the new `ParityTest` (10). The pre-existing `GalleryTest.kt` does not compile on HEAD (from 86414a2), so it was excluded for the run.
+  - `:app:lintDebug`: 0 errors.
+  - `scripts/build-android.py` assembleRelease passes; `apksigner verify` OK. The badging shows code 44 and `REQUEST_INSTALL_PACKAGES`.
+  - A scratch-dir `--publish` twice: 44, then auto-bumped to 45 (the gradle file was restored to 44).
+  - Disposable emulator (emulator-5590, `-read-only -wipe-data`, fixture MockWebServer): the new instrumentation `parityUsageMenuAndComposerPickersRenderAnchored` passes. The screenshots show the single-row composer with the round Stop, the anchored usage popover and the anchored model menu.

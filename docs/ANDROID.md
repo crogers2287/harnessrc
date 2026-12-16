@@ -56,9 +56,23 @@ python3 scripts/build-android.py --publish ~/.local/state/relay
 
 `local.properties` can supply `sdk.dir`; it is ignored by Git. The Gradle wrapper is checked in. Versions are pinned to the locally validated toolchain. Dependencies are AndroidX/Compose (Apache-2.0), OkHttp (Apache-2.0), Coil (Apache-2.0), Markwon/CommonMark (Apache-2.0/BSD-2-Clause), and Kotlin/coroutines (Apache-2.0). No Claude or ChatGPT assets/code were copied.
 
-The release script creates a private signing key once under `~/.local/share/relay/android-signing` with restricted permissions. **Back up that directory securely**: Android requires the same signing key for future app updates. No keys or passwords are committed or embedded in CI. CI produces a debug APK; privately signed release APKs can be built on any configured build host. Increment `versionCode` and `versionName` for subsequent published releases.
+The release script creates a private signing key once under `~/.local/share/relay/android-signing` with restricted permissions. **Back up that directory securely**: Android requires the same signing key for future app updates. No keys or passwords are committed or embedded in CI. CI produces a debug APK; privately signed release APKs can be built on any configured build host. Bump `versionName` for each release. `--publish` refuses a `versionCode` that is not higher than the published one and, before building, raises `versionCode` in `apps/android/app/build.gradle.kts` to published + 1 when needed (commit that change).
 
-The gateway serves operator-published files under `/api/android` (metadata/checksum) and `/api/android/apk` (download), both authenticated. No client-provided filesystem paths are accepted.
+The gateway serves operator-published files under `/api/android` (metadata/checksum), `/api/android/latest` (updater manifest) and `/api/android/apk` (download), all authenticated. No client-provided filesystem paths are accepted.
+
+## Publishing and in-app updates
+
+```sh
+python3 scripts/build-android.py --publish                  # ~/.local/state/relay/android
+python3 scripts/build-android.py --android-dir /srv/relay-apk  # when the gateway sets androidDir
+```
+
+- The publish directory holds `relay.apk` and `release.json` (`{version, versionCode, sha256}`), written atomically. It defaults to `<dataDir>/android`; the gateway config key `androidDir` moves it outside the data directory. Keep it outside the repository.
+- `GET /api/android/latest` returns `{versionCode, versionName, sha256, size, url}`, or 404 when nothing is published or the manifest predates `versionCode`. `GET /api/android/apk` serves the file with `Cache-Control: no-store`. Both need normal gateway authorization; there is no unauthenticated update channel.
+- The app checks on first start, again on resume at most every 30 minutes, and from Settings → **Check for updates**. It installs only a strictly higher `versionCode` (never a downgrade or reinstall), and skips while a message or attachment is sending.
+- The APK is downloaded over the same certificate-validated, authorized HTTPS client as everything else, then checked before install: byte size and SHA-256 must match the manifest, and the archive must carry this package name and the advertised higher `versionCode`. Android additionally requires the same signing key.
+- Install uses a `PackageInstaller` session (`REQUEST_INSTALL_PACKAGES`). On Android 12+ it asks for `USER_ACTION_NOT_REQUIRED`, which Android honours only when Relay installed the current version itself; the first update after a sideload, and Android 9–11, show the system confirmation instead. The result arrives at a non-exported `UpdateReceiver`. Android first asks the user to allow Relay to install unknown apps; the app opens that setting from **Check for updates**.
+- While installing the app shows "Updating to vX…"; failures and cancellation are shown in the same banner.
 
 ## Validation and limits
 
@@ -326,3 +340,13 @@ The added Claude instrumentation regression compiles but has not run: the host
 cannot access KVM and its disposable software emulator did not complete booting.
 No physical phone was used for fixture tests. The preview is attached to Relay
 chat; the stable APK download is unchanged.
+
+
+### 0.1.43: web parity (REQ-020..025) and in-app updates (REQ-026)
+
+- Session rows: long-press opens a small anchored menu (quick restart, restart with new settings, switch provider, rename, pin, hide, stop turn) instead of a full-height sheet. Swap, rename and stop open the larger form only when chosen.
+- Quick restart posts `/api/sessions/:id/relaunch` with a request ID that is reused after an uncertain delivery. Restart with new settings opens New session with the old folder, name and harness; Claude/Codex sessions with a native UUID offer "Continue the previous conversation", making the first instruction optional, and send `resume` only when that box is ticked.
+- Composer: one non-wrapping row; model, thinking and delivery chips shrink and ellipsize; a 34dp round Send/Stop; 14dp composer corners and 6dp general radius. Context usage, permissions and mode sit in the row above, as on the web Gap: the web's one-tap **Compact** (stop the turn, then `/compact`, via `/compact-now`) is not on Android yet; `/compact` remains in Quick shortcuts.
+- Top bar **Usage**: provider cards from `/api/provider-usage` (`refresh=1` on open, then every 60s while open) with bars that warn at 70% and turn red at 90%, reset times, balances, per-card errors and "Updated hh:mm".
+- Pickers (provider swap, new session, composer, helper drawer): anchored dropdowns with name, muted description and a check; model lists are searchable and accept a typed model where the profile allows custom models.
+- Provider swap sends the same `{requestId, generation, profileId, model, permission, confirm}` as the web, so gateway account-switch auto-confirm (REQ-022) applies unchanged.
