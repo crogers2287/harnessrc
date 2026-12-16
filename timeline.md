@@ -288,6 +288,7 @@ Request: "add a button that lets us run /compact instantly, basically it will en
   - Verify: compileDebugKotlin; `:app:testDebugUnitTest` 93/93 (GalleryTest compiles again after the merge); lintDebug 0 errors; `npm run typecheck`, `npm run lint`, `npm test` 280/280; disposable emulator-5590 (`-read-only -wipe-data`) parity instrumentation test OK (1 test), screenshots composer/usage/model menu inspected; emulator killed.
   - Note: `build-android.py --publish` bumps from the published release.json (still code 43); chat-only uploads (codes 44–52) are invisible to it, so pass the code explicitly or publish once from 53.
 - 2026-12-16 "It still shows all the open tabs at the top" (0.1.52): Android never got web REQ-019's tab-strip removal. 0.1.53 (code 54) drops `OpenSessionTabs` above the chat; open-session tracking (`OpenTabs`, prefs) stays for cleanup, and the drawer opens sessions. Verify: unit 93/93, lintDebug 0 errors, disposable emulator-5590 screenshot shows the session header directly under the top bar; emulator killed.
+- 2026-12-16 "Check for updates says up to date on 0.1.52": production (release 38db51d, pistudio de2faab) lacks 658aee8, so `/api/android/latest` 404s, and the app treated 404 as up to date. 0.1.54 (code 55, 992ee23) reports "No update is published on this gateway" instead. Auto-update needs 658aee8 deployed plus `build-android.py --publish` of code 55; the user chose to have the main session do that (this worktree does not deploy). Unit 93/93, lintDebug 0 errors.
 
 ### REQ-008 — Android app as fluid as Pimote — 2026-12-11
 
