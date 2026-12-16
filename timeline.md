@@ -251,3 +251,22 @@ Request: "add a button that lets us run /compact instantly, basically it will en
   - typecheck/eslint/prettier clean. New `provider-usage.test.ts`: six-provider parse, a test that no secret appears in the output and each key goes only to its own host, per-card errors (401, reshaped JSON, non-JSON, missing files), cache timing. `npm test` 279/279.
   - workbench-shell e2e 3/3, including the new Usage popover test (the mock uses fixture cards and never calls real providers).
   - Deployed ae98284: health 200; unauthenticated /api/provider-usage → 401; node_modules is a real directory; no errors in the journal; rollback target 02a57cf.
+
+## REQ-025 — Modern dropdowns and model picker (2026-12-16)
+- Request (Relay, screenshots of Switch provider): "the model selectors and dropdowns are garbage too". The model field was an `<input list>` whose unstyled browser datalist popup covered the dialog title. Provider and Permissions were stock selects. The same request asked for Android parity and auto-update, which are handed to REQ-026 (a Relay-launched agent in `~/harnessrc-android`, branch `feat/android-parity`).
+- Design:
+  - `apps/web/src/selectMenu.ts`, installed once from `main.tsx`. With a mouse (`pointer: fine`), every single-choice `<select>` opens a styled anchored listbox instead of the browser popup. Features:
+    - optgroup headers, a check on the selected option, disabled options, and `title` hints
+    - keyboard: arrows, Home/End, PageUp/PageDown, type-ahead, Enter/Space, Esc/Tab
+    - Esc closes only the menu, not the dialog it sits in
+  - The `<select>` stays the real control: picking sets its value and fires input/change, so React state, labels, form validation and the existing tests work unchanged. Touch screens keep the native picker.
+  - Closed state: one flat field look and an SVG chevron for every select.
+  - Switch provider: the datalist is gone. Model is a select of the profile's models plus "Custom model…", which reveals a Custom model ID field (the same pattern as New session).
+- Verify (2026-12-16):
+  - typecheck and eslint clean; `npm test` 279/279.
+  - Mock 4188, desktop, Switch provider with a 7-model Claude catalog:
+    - The menu lists all 7 plus Custom model….
+    - ArrowDown+Enter changed opus-5-5 → sonnet-5-5 and closed the menu.
+    - Custom model… shows the ID field.
+    - Esc closed the Permissions menu while the dialog stayed open.
+  - workbench-shell and mobile e2e: 63 passed. The 8 failures are the same baseline failures noted in REQ-023; the provider-swap test passes.

@@ -84,6 +84,7 @@ export function ProviderSwap({ session: s, close }: { session: SessionView; clos
   });
   const [profileId, setProfileId] = useState('');
   const [model, setModel] = useState('');
+  const [custom, setCustom] = useState(false);
   const [permission, setPermission] = useState('');
   const [confirm, setConfirm] = useState(false);
   const [sending, setSending] = useState(false);
@@ -220,6 +221,7 @@ export function ProviderSwap({ session: s, close }: { session: SessionView; clos
               onChange={(e) => {
                 setProfileId(e.target.value);
                 setModel('');
+                setCustom(false);
                 setPermission('');
                 setConfirm(false);
               }}
@@ -233,35 +235,42 @@ export function ProviderSwap({ session: s, close }: { session: SessionView; clos
           </label>
           <label>
             Model
-            {profile?.allowCustomModel ? (
+            <select
+              value={
+                custom ? '__custom' : model || profile?.defaultModel || profile?.models[0]?.id || ''
+              }
+              onChange={(e) => {
+                setCustom(e.target.value === '__custom');
+                setModel(e.target.value === '__custom' ? '' : e.target.value);
+              }}
+              required
+            >
+              {profile?.defaultModel &&
+                !profile.models.some((m) => m.id === profile.defaultModel) && (
+                  <option value={profile.defaultModel}>{profile.defaultModel}</option>
+                )}
+              {profile?.models.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+              {profile?.allowCustomModel && <option value="__custom">Custom model…</option>}
+            </select>
+          </label>
+          {custom && (
+            <label>
+              Custom model ID
               <input
-                list={`swap-models-${s.id}`}
-                value={model || profile.defaultModel || ''}
+                value={model}
                 placeholder="Model ID"
                 onChange={(e) => setModel(e.target.value)}
+                autoCapitalize="none"
+                spellCheck={false}
                 required
+                autoFocus
               />
-            ) : (
-              <select
-                value={model || profile?.defaultModel || profile?.models[0]?.id || ''}
-                onChange={(e) => setModel(e.target.value)}
-                required
-              >
-                {profile?.models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-            )}
-          </label>
-          <datalist id={`swap-models-${s.id}`}>
-            {profile?.models.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name}
-              </option>
-            ))}
-          </datalist>
+            </label>
+          )}
           {!!profile?.permissions.length && (
             <label>
               Permissions after restart
