@@ -2937,3 +2937,153 @@ body {
     max-width: 88px;
   }
 }
+
+/* ---------- Account usage (REQ-024) ---------- */
+.wb-usage {
+  display: grid;
+  gap: 8px;
+  padding: 4px;
+}
+.wb-usagehead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.wb-usagehead h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.wb-usagerefresh {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--wb-muted);
+  cursor: pointer;
+}
+.wb-usagerefresh:hover:not(:disabled) {
+  background: var(--wb-hover);
+  color: var(--wb-text);
+}
+.wb-usagerefresh .is-spinning {
+  animation: wb-usage-spin 0.9s linear infinite;
+}
+@keyframes wb-usage-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.wb-usagecard {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--wb-field-line);
+  border-radius: 10px;
+  background: var(--wb-field);
+}
+.wb-usagecard.is-error {
+  border-color: color-mix(in srgb, var(--wb-red) 45%, var(--wb-field-line));
+}
+.wb-usagecard header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wb-usagecard h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--wb-text);
+}
+.wb-usageplan {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--wb-hover);
+  color: var(--wb-muted);
+  font-size: 11px;
+}
+.wb-usagewindow {
+  display: grid;
+  gap: 4px;
+}
+.wb-usagerow,
+.wb-usagemeta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--wb-muted);
+}
+.wb-usagerow strong {
+  color: var(--wb-text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.wb-usagemeta {
+  font-size: 11px;
+  color: var(--wb-subtle);
+}
+.wb-usagebar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--wb-hover);
+  overflow: hidden;
+}
+.wb-usagebar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--wb-green);
+  transition: width 0.3s ease;
+}
+.wb-usagebar.is-mid i {
+  background: var(--wb-amber);
+}
+.wb-usagebar.is-high i {
+  background: var(--wb-red);
+}
+.wb-usagebalances {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+}
+.wb-usagebalances div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.wb-usagebalances dt {
+  color: var(--wb-muted);
+}
+.wb-usagebalances dd {
+  margin: 0;
+  color: var(--wb-text);
+  font-variant-numeric: tabular-nums;
+}
+.wb-usageerror {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--wb-red);
+}
+.wb-usagewait {
+  margin: 0;
+  font-size: 11px;
+  color: var(--wb-subtle);
+  text-align: right;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wb-usagerefresh .is-spinning {
+    animation: none;
+  }
+  .wb-usagebar i {
+    transition: none;
+  }
+}

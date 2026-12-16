@@ -149,3 +149,26 @@ test('mobile 390×844 shell: no overflow, reachable composer, 44px hit areas', a
   expect(small).toEqual([]);
   await context.close();
 });
+
+test('top-right Usage opens account usage cards; one provider error stays on its card', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await pair(page);
+  const requests: string[] = [];
+  page.on('request', (r) => {
+    if (r.url().includes('/api/provider-usage')) requests.push(new URL(r.url()).search);
+  });
+  await page.getByRole('button', { name: 'Account usage', exact: true }).click();
+  const panel = page.getByRole('dialog', { name: 'Account usage' });
+  await expect(panel.getByRole('region', { name: 'DeepSeek' })).toContainText('$99.72');
+  await expect(panel.getByRole('progressbar', { name: 'Codex Weekly' })).toHaveAttribute(
+    'aria-valuenow',
+    '91',
+  );
+  await expect(panel.getByRole('region', { name: 'zcode (Z.AI)' })).toContainText('Not authorized');
+  await expect(panel.getByRole('region', { name: 'Claude' })).toContainText('42% used');
+  expect(requests).toContain('?refresh=1');
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+});

@@ -88,7 +88,53 @@ const config = configSchema.parse({
     },
   ],
 });
-const { app, store } = await createGateway(config);
+const { app, store } = await createGateway(config, {
+  // Fixture account usage: the mock never calls real providers.
+  providerUsage: async () => {
+    const fetchedAt = new Date().toISOString();
+    const resetsAt = new Date(Date.now() + 3 * 3600_000).toISOString();
+    return [
+      {
+        id: 'claude',
+        name: 'Claude',
+        ok: true,
+        plan: 'max',
+        fetchedAt,
+        balances: [],
+        windows: [
+          { label: '5-hour', usedPercent: 42, resetsAt },
+          { label: 'Weekly', usedPercent: 19.9, resetsAt },
+        ],
+      },
+      {
+        id: 'codex',
+        name: 'Codex',
+        ok: true,
+        plan: 'prolite',
+        fetchedAt,
+        balances: [],
+        windows: [{ label: 'Weekly', usedPercent: 91, resetsAt }],
+      },
+      {
+        id: 'deepseek',
+        name: 'DeepSeek',
+        ok: true,
+        fetchedAt,
+        windows: [],
+        balances: [{ label: 'Balance', value: '$99.72' }],
+      },
+      {
+        id: 'zcode',
+        name: 'zcode (Z.AI)',
+        ok: false,
+        fetchedAt,
+        windows: [],
+        balances: [],
+        error: 'Not authorized (HTTP 401); the token may have expired',
+      },
+    ];
+  },
+});
 // Existing specs open the first stored session (Atlas API); register the CLI pane after it.
 for (let i = 0; i < 200 && !store.sessions().some((s) => s.hostId === 'demo'); i++)
   await new Promise((resolve) => setTimeout(resolve, 25));

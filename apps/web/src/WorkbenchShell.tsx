@@ -13,6 +13,7 @@ import {
   SquareTerminal,
 } from 'lucide-react';
 import { isSaved } from './session-filters.ts';
+import { ProviderUsageButton } from './ProviderUsage.tsx';
 
 /** Status dot tone shared by the explorer, tabs and headers. */
 export function dotTone(session: Pick<SessionView, 'status' | 'pendingCount'>) {
@@ -113,6 +114,7 @@ export function WorkbenchShell({
         </button>
         <span className="wb-spacer" />
         <div className="wb-topright">
+          <ProviderUsageButton />
           <button
             type="button"
             className="wb-cleanup-top"

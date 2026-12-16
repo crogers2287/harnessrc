@@ -236,3 +236,17 @@ Request: "add a button that lets us run /compact instantly, basically it will en
   - Mock 4188 screenshots at 960/720/560/390px: one row each time, with the send circle at the right.
   - mobile.spec: 8 failures that also fail on the baseline without this change (steer, voice ×2, notifications, native close, Stop confirm, helper drawer, Claude goals). They are not caused by this change and are left for a separate fix.
   - Deployed 3635c95: health 200; node_modules is a real directory; rollback target a744552.
+
+## REQ-024 — Account usage at the top right (2026-12-16)
+- Request (Relay): a Usage button at the top right showing account usage for Claude, Codex, CC Budget Pro, CC Budget, DeepSeek and zcode (Z.AI). Server-side only; about 60 s cache, refreshed on open; a failure stays on its own card; tolerate shape changes in the undocumented APIs.
+- Design:
+  - `apps/gateway/src/provider-usage.ts` builds one card per provider (plan, windows with % used and reset time, balances, or an error).
+  - Claude and Codex read OAuth tokens from `~/.cli-proxy-api`. DeepSeek, both Command Code accounts and Z.AI decrypt their keys from cfrproxy's DB (opened read-only; AES-256-GCM, nonce‖ciphertext‖tag).
+  - Tokens go only to their provider and are never returned or logged. Every field is parsed defensively; an unexpected shape becomes a card error.
+  - `GET /api/provider-usage[?refresh=1]` uses the existing device auth. Cache: 60 s, and refresh refetches anything older than 15 s.
+  - The web `ProviderUsage.tsx` adds a "Usage" button (gauge icon) at the left of the top-right group. It opens an anchored popover with cards, color-toned bars, reset countdowns, Refresh and "Updated" time.
+  - Decision: built directly in Relay rather than waiting for cfrproxy `/admin/api/provider-usage`.
+- Verify (2026-12-16):
+  - Live run from fred: all 6 cards ok. Claude weekly 20%; Codex weekly 34% (prolite); CC Budget Pro and CC Budget windows and credits; DeepSeek $99.72; zcode 5-hour and weekly credits (lite).
+  - typecheck/eslint/prettier clean. New `provider-usage.test.ts`: six-provider parse, a test that no secret appears in the output and each key goes only to its own host, per-card errors (401, reshaped JSON, non-JSON, missing files), cache timing. `npm test` 279/279.
+  - workbench-shell e2e 3/3, including the new Usage popover test (the mock uses fixture cards and never calls real providers).

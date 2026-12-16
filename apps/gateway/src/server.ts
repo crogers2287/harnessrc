@@ -25,6 +25,7 @@ import { compactionReport, continuationPrompt } from './handoff.ts';
 import { resolveTranscript } from '../../../packages/adapters/src/transcripts.ts';
 import { HelperAttention, helperNoticeSchema } from './helper-attention.ts';
 import { sessionUsage } from './usage.ts';
+import { createProviderUsage, type UsageCard } from './provider-usage.ts';
 import Fastify, { type FastifyRequest, type FastifyReply } from 'fastify';
 import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
@@ -61,6 +62,7 @@ export async function createGateway(
     hook?: boolean;
     store?: Store;
     tailnetLookup?: (ip: string) => Promise<TailnetNode>;
+    providerUsage?: (refresh: boolean) => Promise<UsageCard[]>;
   } = {},
 ) {
   mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
@@ -1072,6 +1074,11 @@ export async function createGateway(
     if (!adapter?.models) throw new Error('Native model selection unavailable');
     await runtime.assertBinding(store.session(id));
     return adapter.models(store.session(id));
+  });
+  const providerUsage = options.providerUsage ?? createProviderUsage();
+  app.get('/api/provider-usage', async (req) => {
+    const { refresh } = z.object({ refresh: z.literal('1').optional() }).parse(req.query);
+    return { providers: await providerUsage(refresh === '1') };
   });
   app.get('/api/sessions/:id/usage', async (req) => {
     const { id } = z.object({ id: z.string() }).parse(req.params);
