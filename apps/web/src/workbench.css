@@ -47,7 +47,7 @@
   --wb-notice: #302a22;
   --wb-notice-text: #e8cfa8;
   --wb-shadow: #0006;
-  --wb-radius: 3px;
+  --wb-radius: 6px;
   --side: 252px;
   --dock: 444px;
   --terminal: 260px;
@@ -2797,4 +2797,143 @@ body {
 .wb .wb-messages details.tool-card summary {
   min-height: 32px;
   padding: 6px 10px;
+}
+
+/* ---------- Composer (REQ-023): one row that never wraps, pill chips, round send/stop ---------- */
+.wb .wb-composer {
+  border-radius: 14px;
+  border-color: var(--wb-field-line);
+  background: var(--wb-field);
+  box-shadow: 0 1px 2px #0003;
+  container-type: inline-size;
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+.wb .wb-composer:focus-within {
+  border-color: var(--wb-composer-focus);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--wb-composer-focus) 22%, transparent),
+    0 1px 2px #0003;
+}
+.wb .wb-composer :is(textarea, .openui-textarea) {
+  padding: 12px 14px 6px;
+}
+.wb .wb-composerbar {
+  flex-wrap: nowrap;
+  gap: 4px;
+  padding: 4px 8px 8px;
+  min-width: 0;
+}
+.wb .wb-composerbar > * {
+  flex-shrink: 0;
+}
+.wb .wb-composerbar button:not(.wb-primary),
+.wb .wb-composerbar .attach-button,
+.wb .wb-composerbar > .voice-button {
+  border-radius: 8px;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+.wb .wb-composerbar button:not(.wb-primary):hover:not(:disabled) {
+  background: var(--wb-hover);
+  color: var(--wb-text);
+}
+/* Model and thinking chips shrink and truncate instead of pushing the send button down. */
+.wb .wb-composerbar > .wb-composer-select {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 190px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--wb-line);
+  border-radius: 999px;
+  font-size: 12px;
+}
+.wb .wb-composerbar > .wb-composer-select > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb .wb-composerbar > select.wb-mode {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 150px;
+  height: 28px;
+  padding: 0 6px 0 10px;
+  border: 1px solid var(--wb-line);
+  border-radius: 999px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.wb .wb-composerbar > select.wb-mode:hover {
+  color: var(--wb-text);
+  background: var(--wb-hover);
+}
+.wb .wb-composerbar > .wb-spacer {
+  flex: 1 1 0;
+  min-width: 4px;
+}
+.wb .wb-composerbar .wb-send {
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  padding: 0;
+  margin-left: 2px;
+  border-radius: 50%;
+  border: 0;
+  box-shadow: 0 1px 3px #0004;
+  transition:
+    background-color 120ms ease,
+    transform 80ms ease,
+    opacity 120ms ease;
+}
+.wb .wb-composerbar .wb-send:active:not(:disabled) {
+  transform: scale(0.94);
+}
+.wb .wb-composerbar .wb-send:disabled {
+  opacity: 0.45;
+  box-shadow: none;
+}
+.wb .wb-composerbar .wb-send.is-stop {
+  background: var(--wb-text);
+  color: var(--wb-bg);
+}
+.wb .wb-composerbar .wb-send.is-stop:hover:not(:disabled) {
+  background: #fff;
+}
+:root[data-theme='light'] .wb .wb-composerbar .wb-send.is-stop:hover:not(:disabled) {
+  background: #000;
+}
+.wb .wb-composerbar .wb-send[aria-busy='true'] {
+  animation: wb-send-busy 1s ease-in-out infinite alternate;
+}
+@keyframes wb-send-busy {
+  to {
+    opacity: 0.55;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wb .wb-composerbar .wb-send[aria-busy='true'] {
+    animation: none;
+  }
+}
+/* Narrow composers shrink the chips; every control stays reachable on one row. */
+@container (max-width: 560px) {
+  .wb .wb-composerbar > .wb-composer-select {
+    max-width: 120px;
+    padding: 0 8px;
+  }
+  .wb .wb-composerbar > select.wb-mode {
+    max-width: 112px;
+  }
+}
+@container (max-width: 420px) {
+  .wb .wb-composerbar > .wb-composer-select {
+    max-width: 84px;
+  }
+  .wb .wb-composerbar > select.wb-mode {
+    max-width: 88px;
+  }
 }

@@ -83,6 +83,7 @@ import {
   Play,
   Copy,
   Download,
+  Square,
 } from 'lucide-react';
 import {
   AttachmentPicker,
@@ -1196,6 +1197,13 @@ function Conversation({
     ['working', 'blocked'].includes(session.status) &&
     !draft.trim() &&
     !attachments.files.length;
+  const sendLabel = showStop
+    ? 'Stop turn'
+    : mode === 'steer'
+      ? 'Steer active turn'
+      : mode === 'queue'
+        ? 'Queue instruction'
+        : 'Send message';
   useEffect(() => {
     if (route.view || !canEscape) return;
     const escape = (event: KeyboardEvent) => {
@@ -1897,8 +1905,9 @@ function Conversation({
                   <option value="queue">Queue for later</option>
                 </select>
                 <button
-                  className="wb-send wb-primary"
+                  className={`wb-send wb-primary${showStop ? ' is-stop' : ''}`}
                   type={showStop ? 'button' : 'submit'}
+                  aria-busy={showStop ? command.isPending : send.isPending}
                   onClick={
                     showStop
                       ? () => command.mutate({ line: '/esc', preserveDraft: true })
@@ -1916,29 +1925,22 @@ function Conversation({
                         send.isPending ||
                         !session.connected
                   }
-                  aria-label={
+                  aria-label={sendLabel}
+                  title={
                     showStop
-                      ? 'Stop turn'
-                      : mode === 'steer'
-                        ? 'Steer active turn'
-                        : mode === 'queue'
-                          ? 'Queue instruction'
-                          : 'Send message'
-                  }
-                >
-                  <span>
-                    {showStop
                       ? command.isPending
                         ? 'Stopping…'
-                        : 'Stop'
+                        : 'Stop turn (Esc)'
                       : send.isPending
                         ? 'Sending…'
-                        : mode === 'steer'
-                          ? 'Steer'
-                          : mode === 'queue'
-                            ? 'Queue'
-                            : 'Send'}
-                  </span>
+                        : sendLabel
+                  }
+                >
+                  {showStop ? (
+                    <Square size={13} fill="currentColor" aria-hidden="true" />
+                  ) : (
+                    <ArrowUp size={17} strokeWidth={2.4} aria-hidden="true" />
+                  )}
                 </button>
                             </div>
             </form>

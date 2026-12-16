@@ -82,7 +82,7 @@ test('desktop 1440×900 shell geometry, tokens, dock and terminal bounds', async
   expect(tokens.size).toBe('13px');
   expect(tokens.messageSize).toBe('14px');
   near(parseFloat(tokens.messageLine), 23.1, 0.5);
-  expect(tokens.composerRadius).toBe('3px');
+  expect(tokens.composerRadius).toBe('14px');
 
   // Chat and composer never overlap.
   const transcript = await box(page, '.wb-transcript');

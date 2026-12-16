@@ -224,3 +224,14 @@ Request: "add a button that lets us run /compact instantly, basically it will en
   - Deployed 29cccb6: health 200; node_modules is a real directory; rollback target f4cc0ef.
   - Skygampo: Herdr already reports the copied ID e8944773 for pane w10:pAP (the compaction SessionStart hook fired). Relay binds it as session 3802e486 (working); the old row 8aadd1da is ended.
   - Not reproduced live: a throwaway probe (~/relay-acct-probe) never showed the question. Its transcript owner was the account, not ANTHROPIC_AUTH_TOKEN.
+
+## REQ-023 — Modern composer bar; Stop no longer wraps on narrow panes (2026-12-16)
+- Request (Relay, screenshot): on a vertical split monitor the composer bar wrapped and Stop dropped to its own row at the bottom-left. Wanted a cleaner, more modern text entry bar; the whole workspace should follow with modern theming, click and right-click actions.
+- Design (phase 1, composer plus the global radius token):
+  - Send/Stop is a 34px round icon button at the right end of the bar: arrow-up to send, a filled square to stop (inverted colors), pulsing while busy. The aria-labels are unchanged: Send message / Steer active turn / Queue instruction / Stop turn. The tooltip shows "Stop turn (Esc)".
+  - The bar never wraps (`flex-wrap: nowrap`). The model and Think chips and the mode select are pills that shrink and ellipsize. Container queries tighten them at 560px and 420px; every control stays reachable.
+  - The composer card has a 14px radius, field background, soft shadow and focus ring. `--wb-radius` goes from 3px to 6px across the workbench.
+- Verify (2026-12-16):
+  - typecheck and build OK; `npm test` passes; workbench-shell e2e passes (composer radius now 14px).
+  - Mock 4188 screenshots at 960/720/560/390px: one row each time, with the send circle at the right.
+  - mobile.spec: 8 failures that also fail on the baseline without this change (steer, voice ×2, notifications, native close, Stop confirm, helper drawer, Claude goals). They are not caused by this change and are left for a separate fix.
