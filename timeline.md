@@ -235,3 +235,4 @@ Request: "add a button that lets us run /compact instantly, basically it will en
   - typecheck and build OK; `npm test` passes; workbench-shell e2e passes (composer radius now 14px).
   - Mock 4188 screenshots at 960/720/560/390px: one row each time, with the send circle at the right.
   - mobile.spec: 8 failures that also fail on the baseline without this change (steer, voice ×2, notifications, native close, Stop confirm, helper drawer, Claude goals). They are not caused by this change and are left for a separate fix.
+  - Deployed 3635c95: health 200; node_modules is a real directory; rollback target a744552.
