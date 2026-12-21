@@ -3,6 +3,11 @@ import WebSocket from 'ws';
 import { lstatSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 
+/** The daemon did not answer in time; it may still finish the request. The message is fixed and non-secret. */
+export class CodexTimeout extends Error {}
+/** Resuming loads the whole conversation from disk; a 28 MB history takes over 7 seconds. */
+const RESUME_TIMEOUT_MS = 60_000;
+
 /** Connection to an EXISTING daemon. Live settings attach only to verified loaded threads; steering requires an exact active turn. */
 export class CodexDaemon {
   private ws?: WebSocket;
@@ -78,10 +83,13 @@ export class CodexDaemon {
   private send(method: string, params: unknown): Promise<any> {
     return new Promise((resolve, reject) => {
       const id = randomUUID();
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`Codex ${method} timed out`));
-      }, 5000);
+      const timer = setTimeout(
+        () => {
+          this.pending.delete(id);
+          reject(new CodexTimeout(`Codex ${method} timed out`));
+        },
+        method === 'thread/resume' ? RESUME_TIMEOUT_MS : 5000,
+      );
       this.pending.set(id, { resolve, reject, timer });
       this.ws!.send(JSON.stringify({ id, method, params }), (error) => {
         if (!error) return;

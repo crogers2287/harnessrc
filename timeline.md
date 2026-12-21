@@ -425,3 +425,9 @@ Request: "can we make our app work better with agent teams, agents, and swarms? 
 - Verify: typecheck and eslint clean; `npm test` 289/289 (new: pi-model ×4, pi-studio models ×1).
 - Deployed a05adad (2026-12-16): health 200; rollback target a19a462. The live DB shows changeModel on for the `pi` session 3f3248a0 and the pi-studio sessions fcbc9e15 and dec01ff0.
 - Live: `relay_settings` returns a cfrproxy catalog (15 models, thinking levels off…high) for 3f3248a0, and anthropic plus cfrproxy groups for fcbc9e15. `relay_set_model` on 3f3248a0 changed thinking from medium to low; the session JSONL recorded `thinking_level_change` low at 05:59:21Z. A second call set it back to medium; the returned current was confirmed.
+
+## REQ-032 — Quick restart of a large Codex session fails (2026-12-21)
+- Request: "I'm trying to restart the DK2 session using the quick restart from the app and it just keeps failing." Launches 140f8947 and f639262d stopped at `thread: Error`.
+- Cause: `CodexDaemon` gave every call 5 s. Replaying the restart steps on DK2 (01a22e6f, 28 MB history): read, archive and unarchive took milliseconds; `thread/resume` took 7.35 s.
+- Fix: `thread/resume` gets 60 s; other calls keep 5 s. Timeouts are now a `CodexTimeout`, so the receipt names the call ("thread: Codex thread/resume timed out") instead of "Error".
+- Verify: typecheck and eslint clean. First `npm test` run 289/290 (Zcode bridge test failed; it then passed 3/3 alone), rerun 290/290. New: codex-daemon-timeout.

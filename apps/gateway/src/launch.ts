@@ -6,7 +6,7 @@ import { acceptClaudeResumeTrust } from './claude-resume-trust.ts';
 import { acceptClaudeAccountSwitch, reportClaudeCopy } from './claude-account-switch.ts';
 import type { DshHost } from './dsh-host.ts';
 import type { ZcodeHost } from './zcode-host.ts';
-import { CodexDaemon } from '../../../packages/adapters/src/codex-daemon.ts';
+import { CodexDaemon, CodexTimeout } from '../../../packages/adapters/src/codex-daemon.ts';
 import { resumeCodexProvider } from './codex-provider-resume.ts';
 import { realpath, readdir, stat, mkdir, open } from 'node:fs/promises';
 import path from 'node:path';
@@ -467,7 +467,11 @@ export class Launcher {
       if (!['claude', 'codex', 'pi'].includes(p.harness) || !client)
         throw new Error('Only Claude Code, Codex and Agampo conversations can be resumed');
       // Never start a second owner for a conversation that is still open in a pane.
-      if ((await client.snapshot()).agents.some((a) => sameNativeSession(a.agent_session?.value, input.resume!)))
+      if (
+        (await client.snapshot()).agents.some((a) =>
+          sameNativeSession(a.agent_session?.value, input.resume!),
+        )
+      )
         throw new Error('This conversation is already open in another pane');
     }
     if (
@@ -817,7 +821,7 @@ export class Launcher {
       // Native errors can contain command environments. Return a fixed, non-secret diagnostic.
       receipt.status = 'uncertain';
       const detail =
-        error instanceof LaunchCheck
+        error instanceof LaunchCheck || error instanceof CodexTimeout
           ? error.message
           : error instanceof HerdrError
             ? `Herdr ${error.code}`
