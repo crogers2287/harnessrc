@@ -459,3 +459,4 @@ Request: "can we make our app work better with agent teams, agents, and swarms? 
 - Fix: `workbench-file` streams from the open descriptor (ranges, up to 4 GiB; uploads keep the 20 MiB limit). The listing returns size and mtime. Android shows the gateway's reason inside the Files tab, recovers from a stuck save, has no total time limit on saves, streams large files straight to a save, and sorts by name, newest, oldest, largest or type with size and date on each row. Web download limit is 30 min and shows the gateway's reason.
 - Not done: sorting in the web Files view.
 - Verify: typecheck clean; `npm test` 297/297; Android unit tests pass, including `WorkbenchSortTest`.
+- Deployed 01cece7 2026-12-21: health 200, node_modules a real directory. Live: all 7 files in the reported folder (6 PNGs, 43,489,960-byte mp4) downloaded through the production gateway with matching SHA-256. Android 0.1.55 (code 56) published. Not tested on a phone. Rollback: release abc93ce.
