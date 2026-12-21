@@ -119,6 +119,28 @@ export class Launcher {
     if (!p) throw new Error('Launch profile unavailable');
     return p;
   }
+  /** The model provider a saved Codex conversation belongs to. Codex refuses to resume it on another. */
+  async codexThreadProvider(hostId: string, threadId: string): Promise<string | undefined> {
+    const socket = this.codexSockets.get(hostId);
+    if (!socket) return undefined;
+    const native = new CodexDaemon(socket);
+    try {
+      const { thread } = await native.request('thread/read', { threadId, includeTurns: false });
+      return typeof thread?.modelProvider === 'string' ? thread.modelProvider : undefined;
+    } catch {
+      return undefined;
+    } finally {
+      native.close();
+    }
+  }
+  codexProfile(hostId: string, modelProvider: string) {
+    return this.profiles.find(
+      (p) =>
+        p.hostId === hostId &&
+        p.harness === 'codex' &&
+        (p.codexProvider ?? 'openai') === modelProvider,
+    );
+  }
   async directory(id: string, candidate?: string) {
     const profile = this.profile(id);
     const roots = await Promise.all(profile.roots.map((root) => realpath(root)));
@@ -473,6 +495,17 @@ export class Launcher {
         )
       )
         throw new Error('This conversation is already open in another pane');
+      if (p.harness === 'codex') {
+        const owner = await this.codexThreadProvider(p.hostId, input.resume);
+        if (owner && owner !== (p.codexProvider ?? 'openai')) {
+          const match = this.codexProfile(p.hostId, owner);
+          throw new Error(
+            match
+              ? `Codex can only resume this conversation with "${match.label}". Choose that profile, or start without resuming.`
+              : `Codex can only resume this conversation on provider "${owner}", and no launch profile uses it.`,
+          );
+        }
+      }
     }
     if (
       input.model &&

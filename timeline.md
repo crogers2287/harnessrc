@@ -432,3 +432,8 @@ Request: "can we make our app work better with agent teams, agents, and swarms? 
 - Fix: `thread/resume` gets 60 s; other calls keep 5 s. Timeouts are now a `CodexTimeout`, so the receipt names the call ("thread: Codex thread/resume timed out") instead of "Error".
 - Verify: typecheck and eslint clean. First `npm test` run 289/290 (Zcode bridge test failed; it then passed 3/3 alone), rerun 290/290. New: codex-daemon-timeout.
 - Deployed b9b633d (2026-12-21): health 200; rollback target a05adad. Live: the deployed `resumeCodexProvider` resumed DK2 in 6.0 s (failed at 5 s before). The full quick restart (pane + CLI) from the app is not yet confirmed. History backup: `~/.local/state/relay/backups/`.
+- Correction (2026-12-21): the 5 s timeout was real but was not what failed. All three app attempts (140f8947, f639262d, 27a0c541 at 14:17 after b9b633d) stopped in under a second. Replaying the exact request gave: "Cannot change this thread's model provider from `local_models` to `openai` on resume."
+  - Cause: Relay did not start DK2, so `/relaunch` fell back to the first Codex profile (native Codex). DK2 runs on CFRproxy. The fallback would also have replaced its model with the profile default.
+  - Fix: `/relaunch` reads the thread's provider and uses the matching profile, keeping the session's model. `/api/launch` with resume refuses a wrong profile before touching anything and names the right one.
+  - Test: codex-relaunch (route picks the profile and model; wrong profile refused, only `thread/read` called).
+  - Not changed: "Switch provider" on a Codex session uses the same `thread/resume` with a new provider, so Codex likely refuses it too.

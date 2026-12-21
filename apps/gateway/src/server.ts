@@ -544,22 +544,6 @@ export async function createGateway(
         throw Object.assign(new Error('This session has no known folder to restart in'), {
           statusCode: 409,
         });
-      const saved = launchSettings(store, s);
-      let profileId = saved.profileId;
-      try {
-        if (profileId) launcher.profile(profileId);
-      } catch {
-        profileId = undefined;
-      }
-      // Sessions Relay did not start: use the first profile for the same harness on the same host.
-      profileId ??= (await launcher.catalog({ hostId: s.hostId, harness: s.harness })).find(
-        (p) => p.hostId === s.hostId && p.harness === s.harness,
-      )?.id;
-      if (!profileId)
-        throw Object.assign(
-          new Error('No launch profile matches this session. Use "Relaunch with new settings".'),
-          { statusCode: 409 },
-        );
       // Agampo (pi) sessions are bound by transcript path; resume takes the id from its name.
       const nativeId =
         s.harness === 'pi' && s.nativeSessionKind === 'path'
@@ -571,6 +555,33 @@ export async function createGateway(
         ['claude', 'codex', 'pi'].includes(s.harness) && z.uuid().safeParse(nativeId).success
           ? nativeId
           : undefined;
+      const saved = launchSettings(store, s);
+      let profileId = saved.profileId;
+      try {
+        if (profileId) launcher.profile(profileId);
+      } catch {
+        profileId = undefined;
+      }
+      // A Codex conversation can only resume on its own model provider, whoever started it.
+      if (s.harness === 'codex' && resume) {
+        const owner = await launcher.codexThreadProvider(s.hostId, resume);
+        const match = owner ? launcher.codexProfile(s.hostId, owner) : undefined;
+        const current = profileId ? launcher.profile(profileId).codexProvider : undefined;
+        if (match && (!profileId || (current ?? 'openai') !== owner)) {
+          profileId = match.id;
+          saved.model = s.model;
+          saved.permission = undefined;
+        }
+      }
+      // Sessions Relay did not start: use the first profile for the same harness on the same host.
+      profileId ??= (await launcher.catalog({ hostId: s.hostId, harness: s.harness })).find(
+        (p) => p.hostId === s.hostId && p.harness === s.harness,
+      )?.id;
+      if (!profileId)
+        throw Object.assign(
+          new Error('No launch profile matches this session. Use "Relaunch with new settings".'),
+          { statusCode: 409 },
+        );
       const name = (s.sessionName || s.project || 'Restarted session').slice(0, 80);
       const receipt = await launcher.launch(
         {
