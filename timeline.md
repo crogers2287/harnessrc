@@ -437,3 +437,4 @@ Request: "can we make our app work better with agent teams, agents, and swarms? 
   - Fix: `/relaunch` reads the thread's provider and uses the matching profile, keeping the session's model. `/api/launch` with resume refuses a wrong profile before touching anything and names the right one.
   - Test: codex-relaunch (route picks the profile and model; wrong profile refused, only `thread/read` called).
   - Not changed: "Switch provider" on a Codex session uses the same `thread/resume` with a new provider, so Codex likely refuses it too.
+- Deployed 03033f3 (2026-12-21): health 200, `npm test` 291/291; rollback target b9b633d. The full quick restart from the app is still to be confirmed by the user.
