@@ -11,12 +11,13 @@ import { SessionCommands } from './commands.ts';
 import { notificationFeed } from './notifications.ts';
 import { sendMedia } from './media-response.ts';
 import { readNativeFile } from './native-file.ts';
-import { nativeFiles } from '@harnessrc/protocol';
+import { nativeFiles, controlReason, HARNESS_CONTROLS } from '@harnessrc/protocol';
 import { publishArtifact } from './artifacts.ts';
 import { VoiceService, MAX_VOICE_BYTES, voiceMimeSchema } from './voice.ts';
 import { sendMessage } from './messages.ts';
 import { ProviderSwaps, launchSettings } from './provider-swap.ts';
 import { ClaudeModels } from './claude-model.ts';
+import { ClaudePermissions } from './claude-permissions.ts';
 import { PiModels } from './pi-model.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { deliverSteer } from './steering.ts';
@@ -80,6 +81,7 @@ export async function createGateway(
   );
   launcher.recover();
   runtime.claudeModels = new ClaudeModels(runtime, launcher);
+  runtime.claudePermissions = new ClaudePermissions(runtime);
   runtime.piModels = new PiModels(runtime, config.transcripts.pi);
   const helper = new HelperConversations(store, config.helperConnections);
   const attention = new HelperAttention(
@@ -1063,9 +1065,10 @@ export async function createGateway(
           supported: false,
           options: [],
           reason:
-            kind === 'mode'
+            controlReason(store.session(id).harness, kind) ??
+            (kind === 'mode'
               ? 'This session’s native connection does not expose agent mode changes yet.'
-              : 'This session’s native connection does not expose permission changes yet. Existing harness permissions remain in effect.',
+              : 'This session’s native connection does not expose permission changes yet. Existing harness permissions remain in effect.'),
         };
       await runtime.assertBinding(store.session(id));
       return adapter[kind]!(store.session(id));
@@ -1102,11 +1105,15 @@ export async function createGateway(
       }
     });
   }
+  app.get('/api/harness-controls', async () => ({ harnesses: HARNESS_CONTROLS }));
   app.get('/api/sessions/:id/models', async (req) => {
     const { id } = req.params as { id: string };
     check(req, id);
     const adapter = runtime.adapters.get(id);
-    if (!adapter?.models) throw new Error('Native model selection unavailable');
+    if (!adapter?.models)
+      throw new Error(
+        controlReason(store.session(id).harness, 'model') ?? 'Native model selection unavailable',
+      );
     await runtime.assertBinding(store.session(id));
     return adapter.models(store.session(id));
   });

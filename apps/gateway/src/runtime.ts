@@ -34,6 +34,7 @@ import { InteractionBroker } from '@harnessrc/interaction-broker';
 import type { Config } from './config.ts';
 import { prune } from './prune.ts';
 import type { ClaudeModels } from './claude-model.ts';
+import type { ClaudePermissions } from './claude-permissions.ts';
 import type { PiModels } from './pi-model.ts';
 export class Runtime extends EventEmitter {
   subagents: SubagentReader;
@@ -42,6 +43,7 @@ export class Runtime extends EventEmitter {
   claudeSteering = new ClaudeSteering(this);
   /** Set by the server once the launcher exists. */
   claudeModels?: ClaudeModels;
+  claudePermissions?: ClaudePermissions;
   piModels?: PiModels;
   private claudeGoals: ClaudeGoals;
   dshHosts = new Map<string, DshHost>();
@@ -371,6 +373,12 @@ export class Runtime extends EventEmitter {
             adapter.models = (session) => models.models(session);
             adapter.setModel = (session, value) => models.setModel(session, value);
             adapter.capabilities.changeModel = true;
+          }
+          if (adapter && !adapter.permissions && s.harness === 'claude' && this.claudePermissions) {
+            const permissions = this.claudePermissions;
+            adapter.permissions = (session) => permissions.permissions(session);
+            adapter.setPermissions = (session, value, expected) =>
+              permissions.setPermissions(session, value, expected);
           }
           if (
             adapter &&

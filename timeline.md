@@ -438,3 +438,11 @@ Request: "can we make our app work better with agent teams, agents, and swarms? 
   - Test: codex-relaunch (route picks the profile and model; wrong profile refused, only `thread/read` called).
   - Not changed: "Switch provider" on a Codex session uses the same `thread/resume` with a new provider, so Codex likely refuses it too.
 - Deployed 03033f3 (2026-12-21): health 200, `npm test` 291/291; rollback target b9b633d. The full quick restart from the app is still to be confirmed by the user.
+
+## REQ-033 — Per-harness controls map; live Claude Code permissions (2026-12-21)
+- Request (Relay 331e403f, screenshot of the Permissions popover on a Claude Code session: "native connection does not expose permission changes yet"): each harness should have its capabilities mapped out by hand, so permissions, model and thinking can be changed on the fly and the app loads the right settings for the model in use.
+- Design:
+  - `packages/protocol/src/harness-controls.ts`: `HARNESS_CONTROLS`, one hand-written entry per launchable harness (claude, codex, pi, dsh, zcode, omp, opencode, hermes) for model, thinking, permissions and mode: `live`, `restart` or `none`, plus how it works. `GET /api/harness-controls` returns it; the permissions, mode and models routes use it for their "unavailable" reason instead of a generic one.
+  - `apps/gateway/src/claude-permissions.ts`: Claude Code permission mode, live. Reads the mode from Claude's footer (`⏵⏵ … on` / `⏸ … on`; a status line's `▶▶` text is ignored) and presses Shift+Tab until the chosen mode shows. Cycle observed live on 2.1.345: bypass → auto → manual → accept edits → plan. A mode not in the session's cycle stops after one round, back on the starting mode, with the modes it does offer. Mid-turn, a change is refused when the path passes a looser mode than both ends (plan → manual passes bypass and auto); tightening mid-turn is allowed.
+  - Web and Android already render `/permissions` generically, so no client change.
+- Verify: typecheck and eslint clean; new `claude-permissions.test.ts` 5/5; `npm test` 296/296.
