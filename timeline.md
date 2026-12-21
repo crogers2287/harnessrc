@@ -446,3 +446,16 @@ Request: "can we make our app work better with agent teams, agents, and swarms? 
   - `apps/gateway/src/claude-permissions.ts`: Claude Code permission mode, live. Reads the mode from Claude's footer (`⏵⏵ … on` / `⏸ … on`; a status line's `▶▶` text is ignored) and presses Shift+Tab until the chosen mode shows. Cycle observed live on 2.1.345: bypass → auto → manual → accept edits → plan. A mode not in the session's cycle stops after one round, back on the starting mode, with the modes it does offer. Mid-turn, a change is refused when the path passes a looser mode than both ends (plan → manual passes bypass and auto); tightening mid-turn is allowed.
   - Web and Android already render `/permissions` generically, so no client change.
 - Verify: typecheck and eslint clean; new `claude-permissions.test.ts` 5/5; `npm test` 296/296.
+- Deployed abc93ce 2026-12-21: health 200; live permission read on a Claude Code probe returned the current mode and 5 options. A live permission change was not run (needs the user's go-ahead). Rollback: release 03033f3.
+
+## REQ-034 — Files tab: downloads fail, no sorting (2026-12-21)
+- Request (Relay c0445993, screenshot of the Android Files tab): nothing downloads from the file manager, and there are no sort options.
+- Causes found:
+  - The gateway refused files over 20 MiB (the folder's mp4 is 43 MB) and the app replaced the reason with "Could not download this file".
+  - Errors from the download icon went to the app-wide notice behind the Files sheet, so they were not visible.
+  - A save picker that never reported back left a stored "choosing" state that refused every later download.
+  - Android cut every transfer off after 135 s in total; the web after 35 s.
+  - Which of these hit the PNGs in the screenshot is not confirmed: the gateway does not log requests.
+- Fix: `workbench-file` streams from the open descriptor (ranges, up to 4 GiB; uploads keep the 20 MiB limit). The listing returns size and mtime. Android shows the gateway's reason inside the Files tab, recovers from a stuck save, has no total time limit on saves, streams large files straight to a save, and sorts by name, newest, oldest, largest or type with size and date on each row. Web download limit is 30 min and shows the gateway's reason.
+- Not done: sorting in the web Files view.
+- Verify: typecheck clean; `npm test` 297/297; Android unit tests pass, including `WorkbenchSortTest`.

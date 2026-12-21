@@ -107,3 +107,30 @@ test('agent pane keys: opted-in host, admin, exact pane, allow-listed keys, audi
     assert.equal(f.mock.keys.length,1);
   }finally{await f.close();}
 });
+test('workbench downloads stream files past the old 20 MiB cap, honor ranges, and listings carry size and mtime',async()=>{
+  const fs=await import('node:fs');const os=await import('node:os');const path=await import('node:path');
+  const Fastify=(await import('fastify')).default;
+  const {sendWorkbenchFile,listEntries}=await import('../../../apps/gateway/src/workbench-files.ts');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'wb-dl-'));
+  const big=path.join(dir,'flood-55s.mp4');
+  const bytes=Buffer.alloc(21*1024*1024+7,1);bytes.write('END',bytes.length-3);
+  fs.writeFileSync(big,bytes);fs.writeFileSync(path.join(dir,'a.png'),'png');fs.mkdirSync(path.join(dir,'sub'));
+  const app=Fastify();
+  app.get('/f',(req,reply)=>sendWorkbenchFile(req,reply,fs.openSync(big,'r'),'flood-55s.mp4'));
+  try{
+    const whole=await app.inject('/f');
+    assert.equal(whole.statusCode,200);
+    assert.equal(Number(whole.headers['content-length']),bytes.length);
+    assert.equal(whole.rawPayload.length,bytes.length);
+    assert.match(String(whole.headers['content-disposition']),/attachment; filename\*=UTF-8''flood-55s\.mp4/);
+    const tail=await app.inject({url:'/f',headers:{range:'bytes=-3'}});
+    assert.equal(tail.statusCode,206);assert.equal(tail.body,'END');
+    assert.equal((await app.inject({url:'/f',headers:{range:'bytes=999999999-'}})).statusCode,416);
+    const fd=fs.openSync(dir,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY);
+    try{
+      const entries=listEntries(fd);
+      assert.deepEqual(entries.map(e=>[e.name,e.kind,e.size]),[['sub','directory',null],['a.png','file',3],['flood-55s.mp4','file',bytes.length]]);
+      assert.ok(entries.every(e=>e.mtime&&!Number.isNaN(Date.parse(e.mtime))));
+    }finally{fs.closeSync(fd);}
+  }finally{await app.close();fs.rmSync(dir,{recursive:true,force:true});}
+});

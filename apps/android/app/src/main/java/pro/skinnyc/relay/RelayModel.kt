@@ -965,7 +965,9 @@ class RelayModel @JvmOverloads constructor(application: Application, private val
     private var downloadPreparation: Job? = null
     fun cancelDownloadPreparation() { downloadPreparation?.cancel(); preparingDownload = false }
     fun prepareDownload(path: String, name: String) {
-        if (preparingDownload || preparedDownload != null) { error = "Finish the current file save first"; return }
+        if (preparingDownload || preparedDownload?.stage == "saving") { error = "Finish the current file save first"; return }
+        // A save picker that never reported back must not block every later download.
+        if (preparedDownload != null) savePreparedDownload(null)
         preparingDownload = true
         error = ""
         downloadPreparation = viewModelScope.launch {

@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,6 +27,8 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -50,8 +53,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private data class WorkbenchEntry(val name: String, val kind: String)
-
 @Composable
 fun WorkbenchFilesTab(vm: RelayModel, modifier: Modifier = Modifier) {
     val session = vm.session ?: return Text("No session selected", modifier = modifier)
@@ -69,6 +70,9 @@ fun WorkbenchFilesTab(vm: RelayModel, modifier: Modifier = Modifier) {
     var opening by remember { mutableStateOf<String?>(null) }
     var preview by remember { mutableStateOf<Pair<String, String>?>(null) }
     var uploadNote by remember { mutableStateOf("") }
+    var sort by rememberSaveable { mutableStateOf(WorkbenchSort.NAME) }
+    var sortMenu by remember { mutableStateOf(false) }
+    val sorted = remember(entries, sort) { sortEntries(entries, sort) }
 
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -80,7 +84,9 @@ fun WorkbenchFilesTab(vm: RelayModel, modifier: Modifier = Modifier) {
         error = ""
         try {
             val result = vm.api.api(WorkbenchPaths.files(session.id, relative, key))
-            entries = result.rows("entries").map { WorkbenchEntry(it.str("name"), it.str("kind")) }
+            entries = result.rows("entries").map {
+                WorkbenchEntry(it.str("name"), it.str("kind"), if (it.isNull("size")) null else it.optLong("size"), it.str("mtime"))
+            }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             error = e.message ?: "Could not list files"
@@ -89,13 +95,17 @@ fun WorkbenchFilesTab(vm: RelayModel, modifier: Modifier = Modifier) {
         }
     }
 
-    fun openFile(name: String) {
+    fun openFile(entry: WorkbenchEntry) {
+        val name = entry.name
+        error = ""
         val rel = childRelative(relative, name)
         val path = WorkbenchPaths.file(session.id, rel, key)
         if (isImageName(name)) {
             gallery?.invoke("workspace:$rel", GalleryImage("workspace:$rel", path, name, name))
             return
         }
+        // Too big to preview as text: stream it straight to a save instead of loading it into memory.
+        if ((entry.size ?: 0) > 256 * 1024) return saveFile(path, name)
         opening = rel
         scope.launch {
             try {
@@ -167,8 +177,19 @@ fun WorkbenchFilesTab(vm: RelayModel, modifier: Modifier = Modifier) {
                 relative = parentRelative(relative)
             }
             ActionIcon(Icons.Outlined.Refresh, "Refresh files") { reload++ }
+            Box {
+                TextButton(onClick = { sortMenu = true }) { Text("Sort: ${sort.label}") }
+                DropdownMenu(sortMenu, { sortMenu = false }) {
+                    WorkbenchSort.entries.forEach { option ->
+                        DropdownMenuItem(
+                            text = { Text(option.label, color = if (option == sort) MaterialTheme.colorScheme.primary else Color.Unspecified) },
+                            onClick = { sort = option; sortMenu = false },
+                        )
+                    }
+                }
+            }
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = { picker.launch(arrayOf("*/*")) }) { Text("Upload new file") }
+            TextButton(onClick = { picker.launch(arrayOf("*/*")) }) { Text("Upload") }
         }
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (error.isNotEmpty())
@@ -176,9 +197,11 @@ fun WorkbenchFilesTab(vm: RelayModel, modifier: Modifier = Modifier) {
                 Text(error, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
                 TextButton(onClick = { reload++ }) { Text("Retry") }
             }
+        // The app-wide notice sits behind this sheet, so download failures must show here too.
+        if (vm.error.isNotBlank()) ErrorNotice(vm.error, onDismiss = { vm.error = "" })
         if (uploadNote.isNotEmpty()) Text(uploadNote, style = MaterialTheme.typography.bodySmall)
         LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
-            items(entries) { entry ->
+            items(sorted) { entry ->
                 val rel = childRelative(relative, entry.name)
                 val supported = entry.kind != "unsupported"
                 Row(
@@ -187,7 +210,7 @@ fun WorkbenchFilesTab(vm: RelayModel, modifier: Modifier = Modifier) {
                         .then(
                             when (entry.kind) {
                                 "directory" -> Modifier.clickable { relative = rel }
-                                "file" -> Modifier.clickable { openFile(entry.name) }
+                                "file" -> Modifier.clickable { openFile(entry) }
                                 else -> Modifier
                             }
                         )
@@ -205,13 +228,17 @@ fun WorkbenchFilesTab(vm: RelayModel, modifier: Modifier = Modifier) {
                         null,
                         tint = tint,
                     )
-                    Text(
-                        entry.name,
-                        Modifier.weight(1f).padding(horizontal = 12.dp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = if (supported) Color.Unspecified else tint,
-                    )
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text(
+                            entry.name,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = if (supported) Color.Unspecified else tint,
+                        )
+                        val detail = listOfNotNull(entry.size?.let(::fileSizeLabel), entry.mtime.take(10).ifBlank { null })
+                        if (detail.isNotEmpty())
+                            Text(detail.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = tint)
+                    }
                     if (opening == rel) {
                         CircularProgressIndicator(Modifier.size(18.dp).padding(start = 8.dp), strokeWidth = 2.dp)
                     } else if (entry.kind == "file") {

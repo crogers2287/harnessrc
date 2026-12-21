@@ -79,6 +79,34 @@ fun parentRelative(rel: String): String {
 fun childRelative(dir: String, name: String): String =
     if (dir.isEmpty()) name else "$dir/$name"
 
+data class WorkbenchEntry(val name: String, val kind: String, val size: Long? = null, val mtime: String = "")
+
+enum class WorkbenchSort(val label: String) {
+    NAME("Name"), NEWEST("Newest first"), OLDEST("Oldest first"), LARGEST("Largest first"), TYPE("File type")
+}
+
+private fun extension(name: String) = name.substringAfterLast('.', "").lowercase()
+
+/** Folders always stay on top; ties fall back to name. Timestamps are ISO UTC, so text order is time order. */
+fun sortEntries(entries: List<WorkbenchEntry>, sort: WorkbenchSort): List<WorkbenchEntry> {
+    val name = compareBy<WorkbenchEntry> { it.name.lowercase() }
+    val order: Comparator<WorkbenchEntry> = when (sort) {
+        WorkbenchSort.NAME -> name
+        WorkbenchSort.NEWEST -> compareByDescending<WorkbenchEntry> { it.mtime }.then(name)
+        WorkbenchSort.OLDEST -> compareBy<WorkbenchEntry> { it.mtime }.then(name)
+        WorkbenchSort.LARGEST -> compareByDescending<WorkbenchEntry> { it.size ?: -1L }.then(name)
+        WorkbenchSort.TYPE -> compareBy<WorkbenchEntry> { extension(it.name) }.then(name)
+    }
+    return entries.sortedWith(compareBy<WorkbenchEntry> { it.kind != "directory" }.then(order))
+}
+
+fun fileSizeLabel(bytes: Long): String = when {
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> "${bytes / 1024} KB"
+    bytes < 1024L * 1024 * 1024 -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1048576.0)
+    else -> String.format(java.util.Locale.US, "%.1f GB", bytes / 1073741824.0)
+}
+
 fun previewAllowed(url: String, origins: List<String>): Boolean {
     return try {
         val uri = URI(url)

@@ -84,7 +84,7 @@ export class ClaudePermissions {
       reason: mode
         ? undefined
         : 'Claude Code is not showing its permission mode. Open the Agent pane to check.',
-      note: 'Changes apply right away, also mid-turn. Bypass permissions is only offered by Claude Code when the session was started with it allowed.',
+      note: 'Changes apply right away. During a turn, a change that would pass through a looser mode has to wait until the turn ends. Bypass permissions is only offered by Claude Code when the session was started with it allowed.',
       options: CLAUDE_MODES.map(({ value, name, description }) => ({ value, name, description })),
     };
   }

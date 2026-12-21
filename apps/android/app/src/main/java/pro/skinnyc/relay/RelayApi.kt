@@ -88,18 +88,24 @@ class RelayApi(var base: String = DEFAULT_ENDPOINT, var tailnetIp: String = "") 
             }
         }
 
+    private fun downloadFailure(response: Response): ApiFailure {
+        val reason = runCatching { JSONObject(response.body?.string() ?: "{}").str("error") }.getOrDefault("")
+        return ApiFailure(response.code, reason.ifBlank { "Could not download this file (${response.code})" })
+    }
+
     suspend fun bytes(path: String): ByteArray =
         withContext(Dispatchers.IO) {
             execute(request(path).build()).use { response ->
                 if (!response.isSuccessful)
-                    throw ApiFailure(response.code, "Could not download this file")
+                    throw downloadFailure(response)
                 response.body?.bytes() ?: byteArrayOf()
             }
         }
 
     suspend fun downloadTo(path: String, file: java.io.File) = withContext(Dispatchers.IO) {
-        execute(request(path).build()).use { response ->
-            if (!response.isSuccessful) throw ApiFailure(response.code, "Could not download this file (${response.code}). Ask the agent to publish it as an attachment.")
+        // No total time limit: a large video on a slow link is fine as long as bytes keep arriving.
+        execute(request(path).build(), client.newBuilder().callTimeout(0, TimeUnit.SECONDS).build()).use { response ->
+            if (!response.isSuccessful) throw downloadFailure(response)
             val body = response.body ?: error("The gateway returned no file")
             body.byteStream().use { input -> file.outputStream().use { output -> copyDownload(input, output, body.contentLength()) } }
         }
