@@ -431,3 +431,4 @@ Request: "can we make our app work better with agent teams, agents, and swarms? 
 - Cause: `CodexDaemon` gave every call 5 s. Replaying the restart steps on DK2 (01a22e6f, 28 MB history): read, archive and unarchive took milliseconds; `thread/resume` took 7.35 s.
 - Fix: `thread/resume` gets 60 s; other calls keep 5 s. Timeouts are now a `CodexTimeout`, so the receipt names the call ("thread: Codex thread/resume timed out") instead of "Error".
 - Verify: typecheck and eslint clean. First `npm test` run 289/290 (Zcode bridge test failed; it then passed 3/3 alone), rerun 290/290. New: codex-daemon-timeout.
+- Deployed b9b633d (2026-12-21): health 200; rollback target a05adad. Live: the deployed `resumeCodexProvider` resumed DK2 in 6.0 s (failed at 5 s before). The full quick restart (pane + CLI) from the app is not yet confirmed. History backup: `~/.local/state/relay/backups/`.
