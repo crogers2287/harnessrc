@@ -738,32 +738,30 @@ export class Launcher {
           (agent.agent && agent.agent !== p.harness)
         )
           throw new LaunchCheck('New session owner changed');
-        if (!acceptedTrust && p.harness === 'claude')
-          acceptedTrust = await acceptClaudeResumeTrust(
-            client,
-            receipt.paneId,
-            receipt.terminalId,
-            target,
-            resolved,
-          );
-        // A resume the person asked for may stop at Claude's account question; copying keeps the
-        // conversation, and the copy gets a new ID that Relay must follow.
-        if (input.resume && p.harness === 'claude' && agent.agent === 'claude') {
-          if (!acceptedCopy)
-            acceptedCopy = await acceptClaudeAccountSwitch(
+        if (p.harness === 'claude')
+          acceptedTrust =
+            (await acceptClaudeResumeTrust(
               client,
               receipt.paneId,
               receipt.terminalId,
               target,
-            );
-          else if (!copiedTo)
-            copiedTo = await reportClaudeCopy(
-              client,
-              receipt.paneId,
-              receipt.terminalId,
-              input.resume,
               resolved,
-            );
+            )) || acceptedTrust;
+        // A resume the person asked for may stop at Claude's account question; copying keeps the
+        // conversation, and the copy gets a new ID that Relay must follow.
+        if (input.resume && p.harness === 'claude' && agent.agent === 'claude') {
+          if (!copiedTo) {
+            if (await acceptClaudeAccountSwitch(client, receipt.paneId, receipt.terminalId, target))
+              acceptedCopy = true;
+            else if (acceptedCopy)
+              copiedTo = await reportClaudeCopy(
+                client,
+                receipt.paneId,
+                receipt.terminalId,
+                input.resume,
+                resolved,
+              );
+          }
         }
         const expected = copiedTo ?? receipt.nativeSessionId ?? input.resume;
         if (acceptedCopy && !copiedTo) {

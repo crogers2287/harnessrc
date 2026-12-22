@@ -540,30 +540,28 @@ export class ProviderSwaps {
         // The person chose this restart: answer Claude's account question with "copy and
         // continue", then follow the copy's new conversation ID.
         if (s.harness === 'claude' && agent.agent === 'claude') {
-          if (!acceptedCopy)
-            acceptedCopy = await acceptClaudeAccountSwitch(
+          if (!copiedTo) {
+            if (await acceptClaudeAccountSwitch(client, receipt.paneId, receipt.terminalId, name))
+              acceptedCopy = true;
+            else if (acceptedCopy)
+              copiedTo = await reportClaudeCopy(
+                client,
+                receipt.paneId,
+                receipt.terminalId,
+                s.nativeSessionId,
+                resolved,
+              );
+          }
+        }
+        if (s.harness === 'claude')
+          acceptedTrust =
+            (await acceptClaudeResumeTrust(
               client,
               receipt.paneId,
               receipt.terminalId,
               name,
-            );
-          else if (!copiedTo)
-            copiedTo = await reportClaudeCopy(
-              client,
-              receipt.paneId,
-              receipt.terminalId,
-              s.nativeSessionId,
               resolved,
-            );
-        }
-        if (!acceptedTrust && s.harness === 'claude')
-          acceptedTrust = await acceptClaudeResumeTrust(
-            client,
-            receipt.paneId,
-            receipt.terminalId,
-            name,
-            resolved,
-          );
+            )) || acceptedTrust;
         if (
           (!acceptedCopy || copiedTo) &&
           agent.agent_session?.value === (copiedTo ?? s.nativeSessionId) &&

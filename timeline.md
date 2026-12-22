@@ -472,3 +472,9 @@ Request: "can we make our app work better with agent teams, agents, and swarms? 
   - Web and Android have "Choose settings again" after a failed restart.
 - Verify: typecheck and eslint clean; `npm test` 299/299 (two new tests in `provider-swap.test.ts`); Android unit tests pass.
 - Deployed 3d5a06a 2026-12-22: health 200, node_modules a real directory. Live, read-only: DK2's restart options list only `codex-cfrproxy` with its current model; the failed receipt 47b4f23f reads `superseded`; DK2 connected and idle. Android 0.1.56 (code 57) published. The empty pane left by the failed restart was closed. DK2 was not restarted again and the app was not tested on a phone. DK2's queue is still paused from the failed restart. Rollback: release 01cece7.
+
+## REQ-036 — Handoff to another harness stops at Claude's folder trust prompt (2026-12-22)
+- Request (Relay, screenshot): changing harness still cannot start automatically; it stops at "Is this a project you created or one you trust?" for ~/dk2.
+- Finding: launch 6f06f9c6 (dk2 handoff, `claude-native`) timed out at `ready`. Claude asks this for each git repo even when the home folder is trusted. The menu starts on "No, exit"; Relay sent Down and Enter together, once. The screenshot shows the cursor on "Yes", so Down arrived and Enter did not, and Relay never retried. Why Claude dropped it is not known; the same prompt was accepted in a probe repo with the old code.
+- Fix: `startup-menu.ts` sends one key per verified screen, waits for the menu to change, and repeats a lost key. Enter is only sent with the cursor on the wanted option. Used for the folder trust prompt and the account-copy prompt, in launches and provider restarts.
+- Verify: typecheck and eslint clean; `npm test` 300/300, including lost-Enter and lost-Down cases.

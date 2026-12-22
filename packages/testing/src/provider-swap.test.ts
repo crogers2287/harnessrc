@@ -414,7 +414,7 @@ test('a Claude account question is answered with copy and Relay binds the copied
   try {
     const copy = randomUUID();
     let copied = false;
-    const question =
+    let question =
       'This session belongs to another account\n❯ Exit Claude Code\n  Copy to person@example.com and continue\nenter to confirm · esc to exit';
     const base = f.client.request;
     f.client.request = (async (method: string, params: any) => {
@@ -424,7 +424,12 @@ test('a Claude account question is answered with copy and Relay binds the copied
       }
       if (method === 'agent.send_keys') {
         f.calls.push({ method, params });
-        assert.deepEqual(params.keys, ['down', 'enter']);
+        if (params.keys[0] === 'down') {
+          question = question.replace('❯ Exit', '  Exit').replace('  Copy', '❯ Copy');
+          return {};
+        }
+        assert.deepEqual(params.keys, ['enter']);
+        assert.match(question, /❯ Copy/);
         await mkdir(join(process.env.HOME!, '.claude/sessions'), { recursive: true });
         await writeFile(
           join(process.env.HOME!, '.claude/sessions/888.json'),
@@ -472,7 +477,7 @@ test('a Claude account question is answered with copy and Relay binds the copied
     const report = f.calls.find((c) => c.method === 'pane.report_agent_session')!;
     assert.equal(report.params.agent_session_id, copy);
     assert.equal(f.gateway.store.session('copied-session').model, f.input.model);
-    assert.equal(f.calls.filter((c) => c.method === 'agent.send_keys').length, 1);
+    assert.equal(f.calls.filter((c) => c.method === 'agent.send_keys').length, 2);
   } finally {
     process.env.HOME = home;
     await f.close();

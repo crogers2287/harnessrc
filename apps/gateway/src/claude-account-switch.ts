@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { HerdrClient } from '../../../packages/herdr/src/index.ts';
+import { answerStartupMenu } from './startup-menu.ts';
 
 /**
  * Claude Code asks before a claude.ai login continues a conversation that another login (often an
@@ -34,18 +35,19 @@ export async function acceptClaudeAccountSwitch(
 ) {
   const owned = (a: any) =>
     a?.terminal_id === terminal && a?.name === name && a?.agent === 'claude';
-  const { agent } = await client.request('agent.get', { target: pane });
-  if (!owned(agent)) return false;
-  const { read } = await client.request('pane.read', { pane_id: pane, source: 'visible' });
-  const cursor = isClaudeAccountSwitch(read?.text ?? '');
-  if (!cursor) return false;
-  const fresh = await client.request('agent.get', { target: pane });
-  if (!owned(fresh.agent)) return false;
-  await client.request('agent.send_keys', {
-    target: pane,
-    keys: cursor === 'exit' ? ['down', 'enter'] : ['enter'],
-  });
-  return true;
+  return answerStartupMenu(
+    async () => {
+      const { agent } = await client.request('agent.get', { target: pane });
+      if (!owned(agent)) return undefined;
+      const { read } = await client.request('pane.read', { pane_id: pane, source: 'visible' });
+      const cursor = isClaudeAccountSwitch(read?.text ?? '');
+      if (!cursor) return undefined;
+      const fresh = await client.request('agent.get', { target: pane });
+      if (!owned(fresh.agent)) return undefined;
+      return cursor === 'exit' ? 'other' : 'wanted';
+    },
+    (key) => client.request('agent.send_keys', { target: pane, keys: [key] }),
+  );
 }
 
 /**

@@ -52,15 +52,33 @@ function client(text: string, agent: any) {
 
 test('accepting the copy sends only fixed keys to the exact owner', async () => {
   const owner = { terminal_id: 't', name: 'relay-x', agent: 'claude' };
-  let c = client(screen(), owner);
-  assert.equal(await acceptClaudeAccountSwitch(c as any, 'p', 't', 'relay-x'), true);
-  assert.deepEqual(c.calls.at(-1), {
-    method: 'agent.send_keys',
-    params: { target: 'p', keys: ['down', 'enter'] },
-  });
-  c = client(screen(true), owner);
-  assert.equal(await acceptClaudeAccountSwitch(c as any, 'p', 't', 'relay-x'), true);
-  assert.deepEqual(c.calls.at(-1).params.keys, ['enter']);
+  // Keys act on the menu: Down moves to Copy, Enter there closes it.
+  const live = (onCopy: boolean) => {
+    const keys: string[] = [];
+    let text = screen(onCopy);
+    const base = client(text, owner);
+    return {
+      keys,
+      request: async (method: string, params: any) => {
+        if (method === 'pane.read') return { read: { text } };
+        if (method === 'agent.send_keys') {
+          assert.equal(params.target, 'p');
+          keys.push(...params.keys);
+          text = params.keys[0] === 'down' ? screen(true) : '❯ ';
+        }
+        return (base as any).request(method, params);
+      },
+    };
+  };
+  for (const [onCopy, keys] of [
+    [false, ['down', 'enter']],
+    [true, ['enter']],
+  ] as const) {
+    const menu = live(onCopy);
+    assert.equal(await acceptClaudeAccountSwitch(menu as any, 'p', 't', 'relay-x'), true);
+    assert.deepEqual(menu.keys, keys);
+  }
+  let c;
   for (const other of [
     { ...owner, terminal_id: 'u' },
     { ...owner, name: 'someone-else' },
