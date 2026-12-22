@@ -4,6 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { Runtime } from './runtime.ts';
 import type { Session } from '@harnessrc/protocol';
 import type { Launcher } from './launch.ts';
+import { failureDetail, SafeError } from './failure-detail.ts';
 import { idleDescendants, resumeCodexProvider } from './codex-provider-resume.ts';
 import { CodexDaemon } from '../../../packages/adapters/src/codex-daemon.ts';
 import { acceptClaudeResumeTrust } from './claude-resume-trust.ts';
@@ -23,7 +24,8 @@ export type SwapReceipt = {
   requestId: string;
   sessionId: string;
   generation: string;
-  status: 'restarting' | 'started' | 'uncertain';
+  /** superseded: not confirmed, and the conversation has since been open and healthy in another pane. */
+  status: 'restarting' | 'started' | 'uncertain' | 'superseded';
   phase?: string;
   nativeArchive?: { threadId: string; descendants: string[] };
   profileId: string;
@@ -75,6 +77,14 @@ export function launchSettings(
   const { profileId, model, permission } = JSON.parse(String(launchRow.body));
   return { profileId, model: model || undefined, permission };
 }
+/** Phases that end before any replacement CLI is told to start. */
+const CLOSED_BEFORE_START = new Set([
+  'prepare',
+  'close',
+  'wait-exit',
+  'verify-owner-exit',
+  'resume',
+]);
 /** Herdr is the only lifecycle owner. A replacement never starts before the old owner exits. */
 export class ProviderSwaps {
   constructor(
@@ -109,8 +119,42 @@ export class ProviderSwaps {
       { statusCode: 409 },
     );
   }
+  /**
+   * An unconfirmed restart stops blocking new ones once it provably left nothing behind: the
+   * conversation is open in exactly one pane, Relay is bound to it, and it is not the replacement.
+   */
+  private async release(id: string, receipt: SwapReceipt): Promise<boolean> {
+    if (receipt.status !== 'uncertain') return false;
+    const s = this.runtime.store.session(receipt.sessionId);
+    const client = this.runtime.clients.get(s.hostId);
+    if (!client || !s.connected || s.terminalId === receipt.terminalId) return false;
+    const row = this.runtime.store.db
+      .prepare('SELECT created_at FROM provider_swaps WHERE id=?')
+      .get(id);
+    // A CLI that was told to start could still appear late.
+    if (
+      !CLOSED_BEFORE_START.has(receipt.phase ?? '') &&
+      Date.now() - Date.parse(String(row?.created_at)) < 120_000
+    )
+      return false;
+    const { agents } = await client.snapshot();
+    if (receipt.terminalId && agents.some((a) => a.terminal_id === receipt.terminalId))
+      return false;
+    const owners = agents.filter((a) => a.agent_session?.value === s.nativeSessionId);
+    if (owners.length !== 1 || owners[0].terminal_id !== s.terminalId) return false;
+    receipt.status = 'superseded';
+    receipt.diagnostic =
+      'This restart did not finish, but the conversation is open and connected. You can restart it again.';
+    this.runtime.store.db
+      .prepare(
+        "UPDATE provider_swaps SET receipt=? WHERE id=? AND json_extract(receipt,'$.status')='uncertain'",
+      )
+      .run(JSON.stringify(receipt), id);
+    return true;
+  }
   async inspect(id: string) {
     const receipt = this.receipt(id);
+    if (receipt && (await this.release(id, receipt).catch(() => false))) return receipt;
     if (
       !receipt ||
       receipt.status !== 'uncertain' ||
@@ -166,7 +210,7 @@ export class ProviderSwaps {
       s.nativeSessionKind === 'id' &&
       z.uuid().safeParse(s.nativeSessionId).success &&
       this.runtime.config.hosts.some((h) => h.id === s.hostId && h.localFiles);
-    const profiles = supported
+    let profiles = supported
       ? (await this.launcher.catalog({ hostId: s.hostId, harness: s.harness })).filter(
           (p) => p.hostId === s.hostId && p.harness === s.harness,
         )
@@ -180,6 +224,26 @@ export class ProviderSwaps {
     } catch {
       /* Removed launch profile */
     }
+    // Codex refuses to reopen a conversation on another model provider, so only offer profiles that can.
+    let codexOwner: string | undefined;
+    if (supported && s.harness === 'codex') {
+      codexOwner = await this.launcher.codexThreadProvider(s.hostId, s.nativeSessionId);
+      if (codexOwner)
+        profiles = profiles.filter(
+          (p) => (this.launcher.profile(p.id).codexProvider ?? 'openai') === codexOwner,
+        );
+    }
+    // Clients preselect the first profile and its default model: make that what the session runs now.
+    const currentId = profileId ?? (codexOwner ? profiles[0]?.id : undefined);
+    profiles = profiles
+      .map((p) =>
+        p.id === currentId &&
+        s.model &&
+        (p.allowCustomModel || p.models.some((m) => m.id === s.model))
+          ? { ...p, defaultModel: s.model }
+          : p,
+      )
+      .sort((a, b) => Number(b.id === currentId) - Number(a.id === currentId));
     return {
       currentProvider,
       supported: supported && profiles.length > 0,
@@ -187,7 +251,9 @@ export class ProviderSwaps {
         ? 'Exact Herdr-owned resume is currently available for local Claude Code and Codex sessions. Other harnesses can use supported live model controls.'
         : profiles.length
           ? undefined
-          : 'Configure a matching provider launch profile on this host.',
+          : codexOwner
+            ? `Codex can only reopen this conversation on provider "${codexOwner}", and no launch profile uses it. Use "Continue in another harness" to move it.`
+            : 'Configure a matching provider launch profile on this host.',
       generation: s.generation,
       cwd: s.cwd,
       nativeSessionId: s.nativeSessionId,
@@ -224,6 +290,24 @@ export class ProviderSwaps {
     const s = store.session(id);
     if (s.generation !== value.generation || !s.connected)
       throw new Error('Session owner changed or disconnected; refresh before restarting');
+    // Refuse before anything closes: Codex cannot move a conversation to another model provider.
+    if (s.harness === 'codex') {
+      const owner = await this.launcher.codexThreadProvider(s.hostId, s.nativeSessionId);
+      const wanted = this.launcher.profile(value.profileId);
+      if (owner && owner !== (wanted.codexProvider ?? 'openai')) {
+        const match = this.launcher.codexProfile(s.hostId, owner);
+        throw Object.assign(
+          new Error(
+            `Codex cannot move this conversation to "${wanted.label}". ` +
+              (match
+                ? `Choose "${match.label}", or use "Continue in another harness".`
+                : `It belongs to provider "${owner}". Use "Continue in another harness".`) +
+              ' Nothing was closed.',
+          ),
+          { statusCode: 409 },
+        );
+      }
+    }
     const catalog = await this.catalog(id);
     if (!catalog.supported || !catalog.profiles.some((p) => p.id === value.profileId))
       throw new Error(catalog.reason ?? 'Choose a provider for this harness and host');
@@ -341,7 +425,7 @@ export class ProviderSwaps {
       // Do not close an owner that started work while the replacement tab was prepared.
       const latest = await this.runtime.adapters.get(id)?.turnState?.(s);
       if (!['idle', 'done'].includes(latest ?? ''))
-        throw new Error('Agent started another turn; restart was not performed');
+        throw new SafeError('Agent started another turn; restart was not performed');
       receipt.phase = 'close';
       save();
       await client.request('pane.close', { pane_id: s.paneId }, 15000);
@@ -357,7 +441,7 @@ export class ProviderSwaps {
         }
         if (!alive) break;
         if (n >= 100)
-          throw new Error('Old process exit was not confirmed; replacement was not started');
+          throw new SafeError('Old process exit was not confirmed; replacement was not started');
         await sleep(100);
       }
       receipt.phase = 'verify-owner-exit';
@@ -368,7 +452,9 @@ export class ProviderSwaps {
           (a) => a.terminal_id === s.terminalId || a.agent_session?.value === s.nativeSessionId,
         )
       )
-        throw new Error('An existing native session owner remains; replacement was not started');
+        throw new SafeError(
+          'An existing native session owner remains; replacement was not started',
+        );
       const socket = this.runtime.config.codexDaemons.find((d) => d.hostId === s.hostId)?.socket;
       receipt.phase = 'resume';
       save();
@@ -397,7 +483,7 @@ export class ProviderSwaps {
             result.model !== value.model ||
             result.modelProvider !== (profile.codexProvider ?? 'openai')
           )
-            throw new Error('Native provider/model resume was not confirmed');
+            throw new SafeError('Native provider/model resume was not confirmed');
           const sandboxTypes = {
             'read-only': 'readOnly',
             'workspace-write': 'workspaceWrite',
@@ -407,7 +493,7 @@ export class ProviderSwaps {
             (permission?.sandbox && result.sandbox?.type !== sandboxTypes[permission.sandbox]) ||
             (permission?.approvalPolicy && result.approvalPolicy !== permission.approvalPolicy)
           )
-            throw new Error('Native resume permissions were not confirmed');
+            throw new SafeError('Native resume permissions were not confirmed');
         } finally {
           native.close();
         }
@@ -427,7 +513,7 @@ export class ProviderSwaps {
       for (let n = 0; ; n++) {
         const { pane } = await client.request('pane.get', { pane_id: receipt.paneId });
         if (pane?.terminal_id !== receipt.terminalId)
-          throw new Error('Replacement pane owner changed');
+          throw new SafeError('Replacement pane owner changed');
         try {
           await startHarness(client, profile.provider, {
             name,
@@ -450,7 +536,7 @@ export class ProviderSwaps {
       for (let n = 0; ; n++) {
         const { agent } = await client.request('agent.get', { target: receipt.paneId });
         if (agent.terminal_id !== receipt.terminalId || agent.name !== name)
-          throw new Error('Replacement owner changed');
+          throw new SafeError('Replacement owner changed');
         // The person chose this restart: answer Claude's account question with "copy and
         // continue", then follow the copy's new conversation ID.
         if (s.harness === 'claude' && agent.agent === 'claude') {
@@ -485,7 +571,7 @@ export class ProviderSwaps {
           (await harnessReady(client, agent))
         )
           break;
-        if (n >= 100) throw new Error('Exact resumed conversation was not confirmed');
+        if (n >= 100) throw new SafeError('Exact resumed conversation was not confirmed');
         await sleep(250);
       }
       receipt.phase = 'bind';
@@ -514,7 +600,7 @@ export class ProviderSwaps {
         current.terminalId !== receipt.terminalId ||
         current.nativeSessionId !== (copiedTo ?? s.nativeSessionId)
       )
-        throw new Error('Relay resume binding was not confirmed');
+        throw new SafeError('Relay resume binding was not confirmed');
       if (copiedTo) receipt.successorSessionId = current.id;
       receipt.status = 'started';
       current.model = value.model;
@@ -529,14 +615,30 @@ export class ProviderSwaps {
         profileId: profile.id,
         model: value.model,
       });
-    } catch {
+    } catch (error) {
       receipt.status = 'uncertain';
+      const detail = failureDetail(error);
+      const phase = receipt.phase ?? '';
+      console.error(`provider restart ${value.requestId} stopped at ${phase}: ${detail}`);
       receipt.diagnostic =
-        'Restart was not confirmed. Inspect this session and its replacement pane before another restart. Queued work remains paused.';
+        `Restart stopped at "${phase}": ${detail.replace(/\.?$/, '.')} ` +
+        (phase === 'prepare'
+          ? 'The session was not closed.'
+          : ['verify-owner-exit', 'resume'].includes(phase)
+            ? 'The conversation is saved. Tap Quick restart to reopen it.'
+            : 'Check the session list before starting another.') +
+        ' Queued work remains paused.';
+      // Nothing was started in the replacement pane, so do not leave an empty shell behind.
+      if (CLOSED_BEFORE_START.has(phase) && receipt.paneId)
+        await this.runtime.clients
+          .get(s.hostId)
+          ?.request('pane.close', { pane_id: receipt.paneId }, 15000)
+          .catch(() => undefined);
       save();
       store.audit(deviceId, 'session.provider-swap.uncertain', id, {
         requestId: value.requestId,
         phase: receipt.phase,
+        detail,
       });
     }
     return receipt;

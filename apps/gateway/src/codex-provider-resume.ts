@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SafeError } from './failure-detail.ts';
 import type { CodexDaemon } from '../../../packages/adapters/src/codex-daemon.ts';
 
 export async function idleDescendants(native: Pick<CodexDaemon, 'request'>, threadId: string) {
@@ -20,13 +21,13 @@ export async function idleDescendants(native: Pick<CodexDaemon, 'request'>, thre
       .parse(result);
     for (const thread of page.data) {
       if (!['idle', 'notLoaded'].includes(thread.status.type))
-        throw new Error('Finish or stop active sub-agents before swapping providers');
+        throw new SafeError('Finish or stop active sub-agents before swapping providers');
       ids.push(thread.id);
       if (ids.length > 1000)
-        throw new Error('Too many child conversations for a safe provider restart');
+        throw new SafeError('Too many child conversations for a safe provider restart');
     }
     cursor = page.nextCursor ?? undefined;
-    if (cursor && cursors.has(cursor)) throw new Error('Invalid descendant cursor');
+    if (cursor && cursors.has(cursor)) throw new SafeError('Invalid descendant cursor');
     if (cursor) cursors.add(cursor);
   } while (cursor);
   return [...new Set(ids)];
@@ -42,7 +43,7 @@ export async function resumeCodexProvider(
 ) {
   const { thread } = await native.request('thread/read', { threadId, includeTurns: false });
   if (thread.id !== threadId || !['idle', 'notLoaded'].includes(thread.status?.type))
-    throw new Error('Native Codex is still working; provider restart was not performed');
+    throw new SafeError('Native Codex is still working; provider restart was not performed');
   const descendants = await idleDescendants(native, threadId);
   recordManifest?.(descendants);
   let archived = false;
@@ -52,7 +53,8 @@ export async function resumeCodexProvider(
     const loaded = z
       .object({ data: z.array(z.string()) })
       .parse(await native.request('thread/loaded/list', {}));
-    if (loaded.data.includes(threadId)) throw new Error('Old native Codex runtime remains loaded');
+    if (loaded.data.includes(threadId))
+      throw new SafeError('Old native Codex runtime remains loaded');
     await native.request('thread/unarchive', { threadId });
     archived = false;
     await restoreDescendants(native, threadId, descendants);
@@ -97,14 +99,16 @@ async function restoreDescendants(
         }),
       );
     for (const thread of page.data) archived.add(thread.id);
-    if (archived.size > 1000) throw new Error('Too many archived descendants for safe restoration');
+    if (archived.size > 1000)
+      throw new SafeError('Too many archived descendants for safe restoration');
     cursor = page.nextCursor ?? undefined;
-    if (cursor && cursors.has(cursor)) throw new Error('Invalid archived descendant cursor');
+    if (cursor && cursors.has(cursor)) throw new SafeError('Invalid archived descendant cursor');
     if (cursor) cursors.add(cursor);
   } while (cursor);
   for (const id of original)
     if (archived.has(id)) {
       const result = await native.request('thread/unarchive', { threadId: id });
-      if (result.thread?.id !== id) throw new Error('Child conversation restore was not confirmed');
+      if (result.thread?.id !== id)
+        throw new SafeError('Child conversation restore was not confirmed');
     }
 }

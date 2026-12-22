@@ -30,7 +30,8 @@ fun ProviderSwapForm(vm: RelayModel, session: Session, close: () -> Unit) {
     var checking by remember { mutableStateOf(false) }
     var rejected by remember { mutableStateOf(false) }
     var missing by remember { mutableStateOf(false) }
-    LaunchedEffect(session.id) {
+    var reloadCatalog by remember { mutableIntStateOf(0) }
+    LaunchedEffect(session.id, reloadCatalog) {
         try { catalog = vm.api.api("/api/sessions/${session.id}/provider-swap") }
         catch (e: Exception) { if (e is CancellationException) throw e; error = e.message ?: "Could not load providers" }
     }
@@ -73,6 +74,9 @@ fun ProviderSwapForm(vm: RelayModel, session: Session, close: () -> Unit) {
         OutlinedButton(onClick = { checking = true }, enabled = !vm.working, modifier = Modifier.fillMaxWidth()) { Text("Check restart") }
         if (receipt == null) OutlinedButton(onClick = { pending?.let { send(it) } }, enabled = !vm.working, modifier = Modifier.fillMaxWidth()) { Text("Retry same request") }
         if (rejected && missing) OutlinedButton(onClick = { prefs.edit().remove(key).commit(); pending = null; confirmed = false }, modifier = Modifier.fillMaxWidth()) { Text("Edit choices") }
+        if (receipt?.str("status") in listOf("uncertain", "superseded")) OutlinedButton(onClick = {
+            prefs.edit().remove(key).commit(); pending = null; receipt = null; confirmed = false; error = ""; catalog = null; reloadCatalog++
+        }, enabled = !vm.working, modifier = Modifier.fillMaxWidth()) { Text("Choose settings again") }
         if (receipt?.str("status") == "started") Button(onClick = { prefs.edit().remove(key).commit(); close() }, modifier = Modifier.fillMaxWidth()) { Text("Return to conversation") }
     } else if (catalog == null && error.isBlank()) {
         LinearProgressIndicator(Modifier.fillMaxWidth())

@@ -1,13 +1,14 @@
 import { startHarness, harnessReady, HarnessStartupBlocked } from './start-harness.ts';
 /** A launch check with a fixed, non-secret message that is safe to show and log. */
-class LaunchCheck extends Error {}
+class LaunchCheck extends SafeError {}
 import { launchPermissionSchema } from './launch-permissions.ts';
 import { acceptClaudeResumeTrust } from './claude-resume-trust.ts';
 import { acceptClaudeAccountSwitch, reportClaudeCopy } from './claude-account-switch.ts';
 import type { DshHost } from './dsh-host.ts';
 import type { ZcodeHost } from './zcode-host.ts';
-import { CodexDaemon, CodexTimeout } from '../../../packages/adapters/src/codex-daemon.ts';
+import { CodexDaemon } from '../../../packages/adapters/src/codex-daemon.ts';
 import { resumeCodexProvider } from './codex-provider-resume.ts';
+import { failureDetail, SafeError } from './failure-detail.ts';
 import { realpath, readdir, stat, mkdir, open } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
@@ -853,14 +854,7 @@ export class Launcher {
     } catch (error) {
       // Native errors can contain command environments. Return a fixed, non-secret diagnostic.
       receipt.status = 'uncertain';
-      const detail =
-        error instanceof LaunchCheck || error instanceof CodexTimeout
-          ? error.message
-          : error instanceof HerdrError
-            ? `Herdr ${error.code}`
-            : error instanceof Error
-              ? error.name
-              : 'error';
+      const detail = failureDetail(error);
       console.error(`launch ${input.requestId} stopped at ${step}: ${detail}`);
       receipt.diagnostic =
         error instanceof HarnessStartupBlocked

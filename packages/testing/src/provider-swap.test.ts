@@ -478,3 +478,118 @@ test('a Claude account question is answered with copy and Relay binds the copied
     await f.close();
   }
 });
+
+async function codexSetup(owner: string) {
+  const { CodexDaemon } = await import('../../adapters/src/codex-daemon.ts');
+  const f = await setup();
+  const session = { ...f.session, harness: 'codex', model: 'claude/claude-opus-5-5' } as any;
+  f.gateway.store.saveSession(session);
+  const profile = (id: string, label: string, codexProvider?: string) =>
+    launchProfileSchema.parse({
+      id,
+      hostId: 'test',
+      harness: 'codex',
+      label,
+      workspaceId: 'w1',
+      roots: [f.dir],
+      allowCustomModel: true,
+      defaultModel: 'default-model',
+      ...(codexProvider ? { codexProvider } : {}),
+    });
+  const profiles = [
+    profile('native', 'Codex'),
+    profile('proxy', 'Codex via CFRproxy', 'local_models'),
+  ];
+  const socket = '/nonexistent/codex.sock';
+  f.config.codexDaemons = [{ hostId: 'test', socket }] as any;
+  const original = CodexDaemon.prototype.request;
+  const native: string[] = [];
+  const state = { resumeError: undefined as Error | undefined };
+  CodexDaemon.prototype.request = async function (method, params: any) {
+    native.push(method);
+    if (method === 'thread/read')
+      return { thread: { id: params.threadId, modelProvider: owner, status: { type: 'idle' } } };
+    if (method === 'thread/list') return { data: [], nextCursor: null };
+    if (method === 'thread/loaded/list') return { data: [] };
+    if (method === 'thread/resume' && state.resumeError) throw state.resumeError;
+    return { thread: { id: params.threadId } };
+  };
+  const swaps = new ProviderSwaps(
+    f.gateway.runtime,
+    new Launcher(f.gateway.store, profiles, f.gateway.runtime.clients, new Map([['test', socket]])),
+  );
+  return {
+    ...f,
+    session,
+    swaps,
+    native,
+    state,
+    input: { requestId: randomUUID(), generation: session.generation, model: 'm', confirm: true },
+    close: async () => {
+      CodexDaemon.prototype.request = original;
+      await f.close();
+    },
+  };
+}
+
+test('Codex restart offers only profiles that can reopen the conversation and refuses others before closing it', async () => {
+  const f = await codexSetup('local_models');
+  try {
+    const catalog = await f.swaps.catalog(f.session.id);
+    assert.deepEqual(
+      catalog.profiles.map((p) => [p.id, p.defaultModel]),
+      [['proxy', 'claude/claude-opus-5-5']],
+    );
+    await assert.rejects(
+      f.swaps.restart(f.session.id, { ...f.input, profileId: 'native' }, 'device'),
+      (e: any) =>
+        e.statusCode === 409 && /Choose "Codex via CFRproxy".*Nothing was closed/.test(e.message),
+    );
+    assert.equal(f.calls.length, 0);
+    assert.equal(f.swaps.receipt(f.input.requestId), undefined);
+    assert.ok(f.native.every((m) => m === 'thread/read'));
+  } finally {
+    await f.close();
+  }
+});
+
+test('a failed Codex restart says why, removes its empty pane, and stops blocking once the conversation is open again', async () => {
+  const { CodexRefusal } = await import('../../adapters/src/codex-daemon.ts');
+  const f = await codexSetup('local_models');
+  try {
+    f.state.resumeError = new CodexRefusal('Model is not available for key sk-secret123');
+    const receipt = await f.swaps.restart(
+      f.session.id,
+      { ...f.input, profileId: 'proxy' },
+      'device',
+    );
+    assert.equal(receipt.status, 'uncertain');
+    assert.match(
+      receipt.diagnostic!,
+      /"resume": Model is not available for key \[hidden\].*Quick restart/,
+    );
+    assert.deepEqual(
+      f.calls.filter((c) => c.method === 'pane.close').map((c) => c.params.pane_id),
+      [f.session.paneId, 'w1:p2'],
+    );
+    // Still closed: the unresolved restart keeps its lock.
+    assert.equal((await f.swaps.inspect(receipt.requestId))?.status, 'uncertain');
+    // Quick restart reopened it elsewhere.
+    f.gateway.store.saveSession({
+      ...f.session,
+      terminalId: 'reopened',
+      generation: 'g2',
+      connected: true,
+    });
+    const agent = (terminal_id: string) => ({
+      terminal_id,
+      agent_session: { value: f.session.nativeSessionId },
+    });
+    f.client.snapshot = async () => ({ agents: [agent('reopened'), agent('replacement')] }) as any;
+    assert.equal((await f.swaps.inspect(receipt.requestId))?.status, 'uncertain');
+    f.client.snapshot = async () => ({ agents: [agent('reopened')] }) as any;
+    assert.equal((await f.swaps.inspect(receipt.requestId))?.status, 'superseded');
+  } finally {
+    await f.close();
+  }
+});

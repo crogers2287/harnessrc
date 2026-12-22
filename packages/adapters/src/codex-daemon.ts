@@ -5,6 +5,8 @@ import { randomUUID } from 'node:crypto';
 
 /** The daemon did not answer in time; it may still finish the request. The message is fixed and non-secret. */
 export class CodexTimeout extends Error {}
+/** Codex answered the request with an error of its own. */
+export class CodexRefusal extends Error {}
 /** Resuming loads the whole conversation from disk; a 28 MB history takes over 7 seconds. */
 const RESUME_TIMEOUT_MS = 60_000;
 
@@ -45,7 +47,7 @@ export class CodexDaemon {
           if (!pending) return;
           clearTimeout(pending.timer);
           this.pending.delete(String(response.id));
-          if (response.error) pending.reject(new Error(response.error.message));
+          if (response.error) pending.reject(new CodexRefusal(String(response.error.message)));
           else pending.resolve(response.result);
         } catch {
           ws.close();

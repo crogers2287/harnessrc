@@ -460,3 +460,14 @@ Request: "can we make our app work better with agent teams, agents, and swarms? 
 - Not done: sorting in the web Files view.
 - Verify: typecheck clean; `npm test` 297/297; Android unit tests pass, including `WorkbenchSortTest`.
 - Deployed 01cece7 2026-12-21: health 200, node_modules a real directory. Live: all 7 files in the reported folder (6 PNGs, 43,489,960-byte mp4) downloaded through the production gateway with matching SHA-256. Android 0.1.55 (code 56) published. Not tested on a phone. Rollback: release abc93ce.
+
+## REQ-035 — DK2 restart fails with no reason (2026-12-22)
+- Request (Relay): restarting DK2 fails without a reason; find out why and stop it recurring.
+- Finding: the 00:06 EST attempt used the provider/model restart dialog (not Quick restart, fixed in REQ-032) with profile `codex-native`. DK2's thread belongs to provider `local_models`. It stopped at phase `resume`, after DK2's pane had been closed. The provider mismatch is inferred from the profile and the REQ-032 replay; the old receipt did not store the error. The 00:11 Quick restart succeeded.
+- Fix:
+  - The dialog offers only Codex profiles on the conversation's own provider, with the current profile and model preselected.
+  - A mismatched provider is refused with 409 before anything closes.
+  - A failure reports its phase and masked reason in the dialog, service log and audit, and says when Quick restart will reopen the conversation. The empty replacement pane is closed.
+  - An unconfirmed restart no longer locks the session once the conversation is open and connected in one other pane (`superseded`).
+  - Web and Android have "Choose settings again" after a failed restart.
+- Verify: typecheck and eslint clean; `npm test` 299/299 (two new tests in `provider-swap.test.ts`); Android unit tests pass.

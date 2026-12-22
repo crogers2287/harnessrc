@@ -13,7 +13,7 @@ type Profile = {
   defaultModel?: string;
   permissions: { id: string; name: string }[];
 };
-type Receipt = { status: 'restarting' | 'started' | 'uncertain'; diagnostic?: string };
+type Receipt = { status: 'restarting' | 'started' | 'uncertain' | 'superseded'; diagnostic?: string };
 type Request = {
   requestId: string;
   generation: string;
@@ -172,6 +172,19 @@ export function ProviderSwap({ session: s, close }: { session: SessionView; clos
         {!receipt && (
           <button disabled={sending} onClick={() => void submit(attempt)}>
             Retry same request
+          </button>
+        )}
+        {(receipt?.status === 'uncertain' || receipt?.status === 'superseded') && (
+          <button
+            onClick={() => {
+              sessionStorage.removeItem(storageKey);
+              setAttempt(undefined);
+              setReceipt(undefined);
+              setConfirm(false);
+              void catalog.refetch();
+            }}
+          >
+            Choose settings again
           </button>
         )}
         {receipt?.status === 'started' && (
