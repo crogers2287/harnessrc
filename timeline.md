@@ -471,3 +471,4 @@ Request: "can we make our app work better with agent teams, agents, and swarms? 
   - An unconfirmed restart no longer locks the session once the conversation is open and connected in one other pane (`superseded`).
   - Web and Android have "Choose settings again" after a failed restart.
 - Verify: typecheck and eslint clean; `npm test` 299/299 (two new tests in `provider-swap.test.ts`); Android unit tests pass.
+- Deployed 3d5a06a 2026-12-22: health 200, node_modules a real directory. Live, read-only: DK2's restart options list only `codex-cfrproxy` with its current model; the failed receipt 47b4f23f reads `superseded`; DK2 connected and idle. Android 0.1.56 (code 57) published. The empty pane left by the failed restart was closed. DK2 was not restarted again and the app was not tested on a phone. DK2's queue is still paused from the failed restart. Rollback: release 01cece7.
