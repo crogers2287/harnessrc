@@ -501,7 +501,7 @@ Request: "can we make our app work better with agent teams, agents, and swarms? 
 - Fix: all of the above on web; migration 016 adds device last-seen. Default permission is read from the host's own config and only displayed.
 - Found in review: the haptics checkbox sat above its label because every `label` is a column by default; the Files styles targeted a class that no longer exists.
 - Also found: below 850 px, and in overlay mode at any width, the web Workbench panel was squeezed to 1 px (absolute child placed in a grid column that does not exist there). Fixed for both.
-- Verify (REQ-037 to 039): typecheck and lint clean; 314/314 unit; 88 browser tests pass, 7 fail and also fail on unmodified 62331f7; Android unit tests pass. Not tried on a phone or against a real agent's cut-off prompt. Not deployed.
+- Verify (REQ-037 to 039): typecheck and lint clean; 314/314 unit; 88 browser tests pass, 7 fail and also fail on unmodified 62331f7; Android unit tests pass. Not tried on a phone or against a real agent's cut-off prompt.
 
 ## REQ-040 — New session stuck with no way to answer in Relay (2026-12-22)
 - Request (Relay): a session started seconds earlier was stuck, with nowhere in the app to answer it.
@@ -509,4 +509,4 @@ Request: "can we make our app work better with agent teams, agents, and swarms? 
 - Immediate: opened the pane at 40 rows, confirmed the cursor was on "Yes, I trust this folder", accepted, and sent the original first message.
 - Fix: `readable-pane.ts` holds a short pane at 100x40 while Claude starts or restarts, then releases it. Unbound sessions now show the prompt card and allow the terminal (gateway, web, Android). A very short pane's card includes the lines above the key hint.
 - Verify: a throwaway launch in a new repo got stuck on the live server; on that session the check failed at 2 rows, then accepted at 40, Claude started, and the pane returned to 2 rows. Unit tests added.
-- Not deployed. Needs a gateway restart and Android 0.1.57.
+- Deployed 2026-12-22 21:37 (REQ-037 to 040): release 3044696, health 200, rollback 5c00c0b. Android 0.1.57 (58) published, sha256 04ed22f2…. Live check: a Claude launch in a new git repo with a 2-row pane passed the trust question and became idle without help.
