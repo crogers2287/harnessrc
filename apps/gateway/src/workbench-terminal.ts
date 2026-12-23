@@ -10,6 +10,7 @@ import { terminalContext, terminalContextKey } from '../../../packages/protocol/
 import type { Runtime } from './runtime.ts';
 import type { Auth } from './auth.ts';
 import type { Config } from './config.ts';
+import { ApprovalGuard, keyName } from './agent-input.ts';
 
 /** systemd user units often omit ~/.local/bin from PATH, where the Herdr installer puts the CLI. */
 export function herdrBinary(env: NodeJS.ProcessEnv = process.env, home = homedir()): string {
@@ -203,10 +204,14 @@ export function registerWorkbenchTerminals(app: FastifyInstance, store: Store, r
       } catch { close(1008, 'Terminal unavailable or already controlled'); }
     })();
   });
-  // Live, read-only view of the session's own agent pane. `herdr terminal session control` resizes
-  // the pane to the viewer and the size sticks after detach, so this only ever observes; keys go
-  // through the audited POST below (the agent pane never receives raw typed input from here).
+  // Live view of the session's own agent pane. `mode=control` takes the keyboard and sizes the pane
+  // to the viewer (Herdr restores the attached client's size on release), so long prompts are not
+  // cut to a small desktop pane. One controller per session; everyone else observes.
   const observers = new Set<() => void>();
+  let closing = false;
+  const controllers = new Map<string, () => void>();
+  const approvalOpen = (id: string) => store.interactions(id).some(i => i.type.endsWith('approval')
+    && ['pending', 'responding', 'uncertain'].includes(i.status) && Date.parse(i.expiresAt) > Date.now());
   const agentPane = async (target: ReturnType<typeof resolve>) => {
     const { paneId, terminalId } = target.session;
     if (!paneId || !terminalId) throw fail('Agent pane unknown');
@@ -221,35 +226,86 @@ export function registerWorkbenchTerminals(app: FastifyInstance, store: Store, r
     let closed = false;
     let ready = false;
     let checkInFlight = false;
+    let control = false;
+    let typed = 0;
+    let typeAnyway = false;
+    const guard = new ApprovalGuard();
+    const id = (req.params as { id: string }).id;
     const stop = () => {
       if (closed) return;
       closed = true;
       clearInterval(timer); clearTimeout(startup);
       observers.delete(release);
-      if (child) { const proc = child; proc.kill(); }
+      if (controllers.get(id) === release) controllers.delete(id);
+      if (child) {
+        const proc = child;
+        if (control) {
+          // Release restores the pane's own size; kill only the CLI controller if it lingers.
+          if (!proc.stdin.destroyed) proc.stdin.end(JSON.stringify({ type: 'terminal.release' }) + '\n');
+          setTimeout(() => proc.kill(), 1000).unref();
+        } else proc.kill();
+      }
+      if (typed) store.audit(req.device.id, 'workbench.agent_pane.typed', id, { bytes: typed });
     };
     const close = (code = 1011, reason = 'Agent pane view disconnected') => {
       stop();
       if (socket.readyState === 1) socket.close(code, reason);
     };
-    const release = () => close(1001, 'Gateway closing');
+    const release = () => closing ? close(1001, 'Gateway closing') : close(4409, 'Another device took control');
     socket.on('close', stop);
     socket.on('error', stop);
-    // Nothing typed here reaches the agent.
-    socket.on('message', () => undefined);
+    socket.on('message', (raw, binary) => {
+      if (closed || !ready || !child || !control) return; // observers cannot type
+      try {
+        refreshAuth();
+        if (binary || !auth.allowed(req.device, id, true) || resolve(req, id).key !== contextKey)
+          return close(1008, 'Agent pane authorization or context changed');
+        const message = JSON.parse(raw.toString());
+        // An explicit choice to type into a prompt Relay cannot identify; it lasts for that prompt only.
+        if (message?.type === 'agent.type-anyway') { typeAnyway = true; return; }
+        const parsed = inputSchema.safeParse(message);
+        if (!parsed.success) return close(1008, 'Invalid terminal input');
+        if (child.stdin.writableLength > 256 * 1024) return close(1013, 'Terminal input backpressure');
+        if (parsed.data.type === 'terminal.input') {
+          const data = Buffer.from(parsed.data.bytes, 'base64').toString('utf8');
+          const approval = approvalOpen(id);
+          const blocked = store.session(id).status === 'blocked';
+          if (!blocked) typeAnyway = false;
+          if (!guard.allow(data, approval || (blocked && !typeAnyway))) {
+            socket.send(JSON.stringify({ type: 'refused', reason: approval ? 'approval-open' : 'prompt-open' }));
+            return;
+          }
+          // Key names are audited; typed text is only counted, because it can hold secrets.
+          const name = keyName(data);
+          if (name) store.audit(req.device.id, 'workbench.agent_pane.keys', id, { keys: [name], live: true });
+          else typed += data.length;
+        }
+        child.stdin.write(JSON.stringify(parsed.data) + '\n');
+      } catch { close(1008, 'Agent pane authorization or context changed'); }
+    });
+    let contextKey = '';
     const refreshAuth = () => {
       req.device = req.tailnetNode ? auth.tailnetDevice(req.tailnetNode) : auth.authenticate(req.cookies.rc_access);
     };
     void (async () => {
       try {
-        const id = z.object({ id: z.string() }).parse(req.params).id;
-        const query = z.object({ key: z.string().max(16384), cols: z.coerce.number().int().min(2).max(300), rows: z.coerce.number().int().min(2).max(120) }).parse(req.query);
+        const query = z.object({ key: z.string().max(16384), cols: z.coerce.number().int().min(2).max(300), rows: z.coerce.number().int().min(2).max(120),
+          mode: z.enum(['observe', 'control']).default('observe'), takeover: z.literal('1').optional() }).parse(req.query);
         refreshAuth();
+        control = query.mode === 'control';
+        if (control && !auth.allowed(req.device, id, true)) throw fail('Control permission required', 403);
         const target = await verify(req, id, query.key);
+        contextKey = target.key;
         const pane = await agentPane(target);
         if (closed) return;
+        if (control) {
+          const current = controllers.get(id);
+          if (current && !query.takeover) return close(4409, 'Another device is controlling this pane');
+          current?.();
+          controllers.set(id, release);
+        }
         observers.add(release);
-        child = spawn(herdrBinary(), ['terminal', 'session', 'observe', pane.terminal_id, '--cols', String(query.cols), '--rows', String(query.rows)], {
+        child = spawn(herdrBinary(), ['terminal', 'session', control ? 'control' : 'observe', pane.terminal_id, '--cols', String(query.cols), '--rows', String(query.rows)], {
           shell: false, env: { ...process.env, HERDR_SOCKET_PATH: target.client.path }, stdio: 'pipe',
         });
         child.stdin.on('error', () => close());
@@ -278,7 +334,7 @@ export function registerWorkbenchTerminals(app: FastifyInstance, store: Store, r
               if (socket.readyState !== 1) return stop();
               if (!ready) {
                 ready = true; clearTimeout(startup);
-                socket.send(JSON.stringify({ type: 'ready' }));
+                socket.send(JSON.stringify({ type: 'ready', mode: control ? 'control' : 'observe' }));
               }
               socket.send(JSON.stringify(frame));
             } catch { return close(1011, 'Unsupported Herdr terminal frame'); }
@@ -288,20 +344,25 @@ export function registerWorkbenchTerminals(app: FastifyInstance, store: Store, r
           if (closed || checkInFlight) return;
           checkInFlight = true;
           void (async () => {
-            try { refreshAuth(); await agentPane(await verify(req, id, query.key)); }
+            try {
+              refreshAuth();
+              if (control && !auth.allowed(req.device, id, true)) throw fail('Control permission required', 403);
+              await agentPane(await verify(req, id, query.key));
+            }
             catch { close(1008, 'Agent pane authorization or binding changed'); }
             finally { checkInFlight = false; }
           })();
         }, 5000);
-        store.audit(req.device.id, 'workbench.agent_pane.observe', id, { hostId: target.context.hostId, paneId: pane.pane_id });
+        store.audit(req.device.id, control ? 'workbench.agent_pane.control' : 'workbench.agent_pane.observe', id, { hostId: target.context.hostId, paneId: pane.pane_id });
       } catch { close(1008, 'Agent pane unavailable'); }
     })();
   });
-  const AGENT_KEYS = ['up', 'down', 'left', 'right', 'enter', 'esc', 'tab'] as const;
+  // Key names Herdr accepts. Text is never accepted here; Ctrl chords are single letters.
+  const agentKey = z.union([z.enum(['up', 'down', 'left', 'right', 'enter', 'esc', 'tab', 'shift+tab', 'backspace']), z.string().regex(/^ctrl\+[a-z]$/)]);
   const keyLocks = new Set<string>();
   app.post('/api/sessions/:id/agent-pane/keys', async req => {
     const { id } = z.object({ id: z.string() }).parse(req.params);
-    const body = z.object({ key: z.string().max(16384), keys: z.array(z.enum(AGENT_KEYS)).min(1).max(4) }).strict().parse(req.body);
+    const body = z.object({ key: z.string().max(16384), keys: z.array(agentKey).min(1).max(4) }).strict().parse(req.body);
     if (!auth.allowed(req.device, id, true)) throw fail('Control permission required', 403);
     if (keyLocks.has(id)) throw fail('Another key is being sent');
     keyLocks.add(id);
@@ -314,6 +375,7 @@ export function registerWorkbenchTerminals(app: FastifyInstance, store: Store, r
     } finally { keyLocks.delete(id); }
   });
   app.addHook('preClose', async () => {
+    closing = true;
     for (const release of leases.values()) release();
     for (const release of observers) release();
   });

@@ -153,8 +153,8 @@ fun QuestionCard(vm: RelayModel, request: JSONObject) {
                 color = MaterialTheme.colorScheme.primary,
             )
             MarkdownText(request.str("prompt"), vm.api.base)
-            metadata
-                .str("command")
+            metadata.str("cwd").takeIf { it.isNotBlank() }?.let { Text("Runs in $it", style = MaterialTheme.typography.bodySmall) }
+            approvalContextText(metadata)
                 .takeIf { it.isNotBlank() }
                 ?.let {
                     SelectionContainerCompat {

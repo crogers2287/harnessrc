@@ -89,7 +89,7 @@ export function ReadingPreferences() {
             feedback();
           }}
         />
-        Haptic feedback
+        <span>Haptic feedback</span>
       </label>
       <p className="helper">
         Haptics work where your browser supports vibration. Questions and artifacts stay visible at

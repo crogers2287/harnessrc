@@ -8,6 +8,7 @@ import { failureDetail, SafeError } from './failure-detail.ts';
 import { idleDescendants, resumeCodexProvider } from './codex-provider-resume.ts';
 import { CodexDaemon } from '../../../packages/adapters/src/codex-daemon.ts';
 import { acceptClaudeResumeTrust } from './claude-resume-trust.ts';
+import { holdReadablePane } from './readable-pane.ts';
 import { acceptClaudeAccountSwitch, reportClaudeCopy } from './claude-account-switch.ts';
 
 export const swapInput = z
@@ -403,6 +404,7 @@ export class ProviderSwaps {
       });
     });
     if (raced) return raced;
+    let releasePane = () => {};
     try {
       const client = this.runtime.clients.get(s.hostId)!;
       receipt.phase = 'prepare';
@@ -530,6 +532,8 @@ export class ProviderSwaps {
       }
       receipt.phase = 'confirm';
       save();
+      if (s.harness === 'claude')
+        releasePane = await holdReadablePane(client, receipt.paneId, receipt.terminalId);
       let acceptedTrust = false;
       let acceptedCopy = false;
       let copiedTo: string | undefined;
@@ -638,6 +642,8 @@ export class ProviderSwaps {
         phase: receipt.phase,
         detail,
       });
+    } finally {
+      releasePane();
     }
     return receipt;
   }

@@ -1,8 +1,10 @@
 import { startHarness, harnessReady, HarnessStartupBlocked } from './start-harness.ts';
 /** A launch check with a fixed, non-secret message that is safe to show and log. */
 class LaunchCheck extends SafeError {}
+import { defaultPermission } from './default-permission.ts';
 import { launchPermissionSchema } from './launch-permissions.ts';
 import { acceptClaudeResumeTrust } from './claude-resume-trust.ts';
+import { holdReadablePane } from './readable-pane.ts';
 import { acceptClaudeAccountSwitch, reportClaudeCopy } from './claude-account-switch.ts';
 import type { DshHost } from './dsh-host.ts';
 import type { ZcodeHost } from './zcode-host.ts';
@@ -90,6 +92,7 @@ export type LaunchReceipt = {
 const within = (root: string, candidate: string) =>
   candidate === root || candidate.startsWith(root + path.sep);
 
+const FOLDER_PAGE = 500;
 export const HARNESS_CONTEXT_LIMIT = 256_000;
 
 // A host can have hundreds of CPUs and dozens of agent/MCP processes. Libraries
@@ -170,12 +173,21 @@ export class Launcher {
     if (!(await stat(resolved)).isDirectory()) throw new Error('Choose a directory');
     return { resolved, roots, browsePath, permitted };
   }
-  async folders(id: string, candidate?: string) {
+  /** What the agent's own configuration does when no preset is chosen, for this folder. */
+  async defaultPermission(id: string, cwd?: string) {
+    const folder = cwd ? (await this.directory(id, cwd)).resolved : undefined;
+    return (await defaultPermission(this.profile(id), folder)) ?? null;
+  }
+  async folders(id: string, candidate?: string, search = '', offset = 0) {
     const { roots, browsePath, permitted } = await this.directory(id, candidate);
     const entries = await readdir(browsePath, { withFileTypes: true });
+    const words = search.toLowerCase().split(/\s+/).filter(Boolean);
     const checked = await Promise.all(
       entries
-        .filter((e) => !e.name.startsWith('.'))
+        .filter(
+          (e) =>
+            !e.name.startsWith('.') && words.every((word) => e.name.toLowerCase().includes(word)),
+        )
         .map(async (e) => {
           if (e.isDirectory()) return e;
           if (!e.isSymbolicLink()) return undefined;
@@ -210,9 +222,11 @@ export class Launcher {
       roots,
       parent: allowedParent,
       directories: directories
-        .slice(0, 500)
+        .slice(offset, offset + FOLDER_PAGE)
         .map((e) => ({ name: e.name, path: path.join(browsePath, e.name) })),
-      truncated: directories.length > 500,
+      total: directories.length,
+      offset,
+      truncated: directories.length > offset + FOLDER_PAGE,
     };
   }
   async createFolder(id: string, name: string, device: string) {
@@ -538,6 +552,7 @@ export class Launcher {
       permission: input.permission,
     });
     let step = 'prepare';
+    let releasePane = () => {};
     try {
       const selectedModel = input.model || p.defaultModel;
       if (p.harness === 'zcode') {
@@ -729,6 +744,8 @@ export class Launcher {
       let acceptedCopy = false;
       let copiedTo: string | undefined;
       step = 'ready';
+      if (p.harness === 'claude')
+        releasePane = await holdReadablePane(client, receipt.paneId, receipt.terminalId);
       // The socket start result acknowledges process launch; CLI readiness is a later event.
       for (let attempt = 0; ; attempt++) {
         const { agent } = await client.request('agent.get', { target: receipt.paneId });
@@ -858,6 +875,8 @@ export class Launcher {
         error instanceof HarnessStartupBlocked
           ? error.message
           : `Startup was not confirmed (${step}: ${detail}). Check the session list before starting another session.`;
+    } finally {
+      releasePane();
     }
     save();
     return receipt;

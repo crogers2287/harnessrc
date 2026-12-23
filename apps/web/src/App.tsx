@@ -9,6 +9,9 @@ import { ProviderSwap } from './ProviderSwap.tsx';
 import { ReadingPreferences, usePreferences, feedback } from './preferences.tsx';
 import { Subagents } from './Subagents.tsx';
 import { TerminalPrompt } from './TerminalPrompt.tsx';
+import { ApprovalContext } from './ApprovalContext.tsx';
+import { Dialog } from './Dialog.tsx';
+import { QueueView } from './QueueView.tsx';
 import { ConversationNavigation } from './ConversationNavigation.tsx';
 import { RichActionContext } from './rich-context.ts';
 import { Fragment, lazy, Suspense } from 'react';
@@ -39,18 +42,19 @@ import {
   isSaved,
   sessionRecency,
   successorSession,
+  topLevelSessions,
   type SessionFilters as FilterState,
 } from './session-filters.ts';
 import { InstallApp } from './InstallApp.tsx';
 import { SessionModel } from './SessionModel.tsx';
 import { ComposerInput } from './ComposerInput.tsx';
-import { presentUserMessage, toolLabel } from '@harnessrc/protocol';
+import { hasTerminal, presentUserMessage, toolLabel } from '@harnessrc/protocol';
 import { OutgoingMessages, useOutgoing } from './outgoing.tsx';
 import { NewSession } from './NewSession.tsx';
 import { SessionDrawer } from './SessionDrawer.tsx';
 import { HelperDrawer } from './HelperDrawer.tsx';
 import { useComposerStatus } from './ComposerStatus.tsx';
-import { useEffect, useRef, useState, useMemo, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, useMemo, type FormEvent, type ReactNode } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { GoalPanel } from './GoalPanel.tsx';
 import { MessageMarkdown } from './MessageMarkdown.tsx';
@@ -78,9 +82,6 @@ import {
   ShieldCheck,
   Wifi,
   WifiOff,
-  X,
-  Pause,
-  Play,
   Copy,
   Download,
   Square,
@@ -120,6 +121,23 @@ function restoreDraft(id: string) {
     return drafts.get(id) ?? '';
   }
 }
+function exactTime(value: string) {
+  return new Date(value).toLocaleString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+const requestKinds: Record<string, string> = {
+  'command-approval': 'Command approval',
+  'file-approval': 'File approval',
+  'plan-approval': 'Plan approval',
+  confirmation: 'Confirmation',
+  authentication: 'Sign-in',
+  'error-resolution': 'Error to resolve',
+};
 function when(value: string) {
   const ms = Date.now() - Date.parse(value);
   if (ms < 60000) return 'Just now';
@@ -156,6 +174,8 @@ export function App() {
   const [route, setRoute] = useState(getRoute);
   const workspaceTabs = useWorkspaceTabs(route.session);
   const [terminalOpen, setTerminalOpen] = useState(false);
+  const [agentRequested, setAgentRequested] = useState(false);
+  const agentShown = useCallback(() => setAgentRequested(false), []);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [paletteOpen,setPaletteOpen] = useState(false);
   const [sidebarHidden,setSidebarHidden] = useState(() => localStorage.getItem('relay-sidebar-hidden') === '1');
@@ -420,13 +440,16 @@ export function App() {
   if (!auth.data) return <Pair onPaired={() => void query.invalidateQueries()} />;
   const selected = sessions.find((s) => s.id === route.session);
   const matching = filterSessions(sessions, filters, lastOpened);
-  const shown = matching.filter(
-    (s) => !s.parentSessionId || !matching.some((parent) => parent.id === s.parentSessionId),
-  );
+  const shown = topLevelSessions(matching);
   const admin = !!auth.data.device.admin;
   const view = route.view === 'cleanup' ? undefined : route.view;
   const attention = sessions.reduce((n, s) => n + s.pendingCount, 0);
-  const archivedCount = sessions.filter(isSaved).length;
+  const archivedCount = topLevelSessions(
+    filterSessions(sessions, { ...defaultFilters, scope: 'history' }),
+  ).length;
+  const nestedCount = matching.length - shown.length;
+  const labelCounts = new Map<string, number>();
+  for (const s of shown) labelCounts.set(sessionLabel(s), (labelCounts.get(sessionLabel(s)) ?? 0) + 1);
   const staleCount = cleanupCandidates(sessions, workspaceTabs.ids, lastOpened).length;
   const backToChat = () => navigate(selected ? { session: selected.id } : {});
   const showTerminal = admin && !!selected && !view && !helperOpen;
@@ -537,6 +560,8 @@ export function App() {
             value={filters}
             onChange={setFilters}
             count={shown.length}
+            nested={nestedCount}
+            total={filters.scope === 'history' ? archivedCount : undefined}
             groupByDir={groupByDir}
             onGroupByDir={setGroupByDir}
           />
@@ -598,10 +623,18 @@ export function App() {
                           {s.hostId} · {s.model || agentLabel(s.harness)}
                           {s.agentPreset ? ` · ${s.agentPreset}` : ''}
                         </span>
-                        <time
-                          className="sr-only"
-                          dateTime={recent.timestamp}
-                        >{`${recent.source} ${when(recent.timestamp).toLowerCase()}`}</time>
+                        {isSaved(s) ? (
+                          <time className="wb-meta wb-lastactive" dateTime={s.lastActivity}>
+                            Last active {exactTime(s.lastActivity)}
+                            {(labelCounts.get(sessionLabel(s)) ?? 0) > 1 &&
+                              ` · ${s.cwd?.split('/').filter(Boolean).at(-1) ?? s.project} · ID ${s.nativeSessionId.replace(/^.*[/_]|\.jsonl$/g, '').slice(0, 8)}`}
+                          </time>
+                        ) : (
+                          <time
+                            className="sr-only"
+                            dateTime={recent.timestamp}
+                          >{`${recent.source} ${when(recent.timestamp).toLowerCase()}`}</time>
+                        )}
                       </span>
                       {s.pendingCount > 0 && (
                         <span className="wb-flag" title={`${s.pendingCount} waiting`}>
@@ -622,7 +655,7 @@ export function App() {
             {shown.length === 0 && (
               <Empty title={sessions.length ? 'No matching sessions' : 'No sessions yet'}>
                 {sessions.length
-                  ? 'Change filters or switch between Live and History.'
+                  ? 'Change filters or switch between Live and Archived.'
                   : 'Existing Herdr sessions appear here automatically. Check host connectivity in Settings.'}
               </Empty>
             )}
@@ -679,7 +712,12 @@ export function App() {
       }
       terminalPanel={
         terminalOpen && showTerminal && selected ? (
-          <WorkbenchTerminal session={selected} hide={() => setTerminalOpen(false)} />
+          <WorkbenchTerminal
+            session={selected}
+            hide={() => setTerminalOpen(false)}
+            agentRequested={agentRequested}
+            agentShown={agentShown}
+          />
         ) : undefined
       }
     >
@@ -710,6 +748,14 @@ export function App() {
           route={route}
           navigate={navigate}
           showHelper={admin ? showHelper : undefined}
+          openAgentTerminal={
+            admin && selected.paneId
+              ? () => {
+                  setTerminalOpen(true);
+                  setAgentRequested(true);
+                }
+              : undefined
+          }
         />
       ) : (
         <div className="wb-welcome">
@@ -736,6 +782,12 @@ export function App() {
           openIds={workspaceTabs.ids}
           lastOpened={lastOpened}
           close={backToChat}
+          openArchived={() => {
+            setFilters({ ...defaultFilters, scope: 'history' });
+            backToChat();
+            if (mobile) openDrawer();
+            else setSidebarHidden(false);
+          }}
         />
       )}
       {paletteOpen && (
@@ -795,7 +847,7 @@ function WorkbenchSessionInspector({session, tab, setTab, mode, setMode, close, 
   const state = detail.isPending ? <p role="status">Loading session details…</p> : detail.error ? <p role="alert">{detail.error.message}</p> : undefined;
   return <MediaPreviewProvider><WorkbenchInspector session={session} tab={tab} setTab={setTab} mode={mode} setMode={setMode} close={close}
     renderEvent={event=><EventCard event={event}/>}
-    plan={state ?? (detail.data?.plan ? <section className="page-content"><h3>Agent plan</h3><p>{detail.data.plan.text}</p><ol>{detail.data.plan.steps.map((step,i)=><li key={i}><strong>{step.status}</strong> — {step.text}</li>)}</ol></section>:<p>No structured plan reported.</p>)}
+    plan={state ?? (detail.data?.plan ? <section className="page-content"><h3>Agent plan</h3><p>{detail.data.plan.text}</p><ol>{detail.data.plan.steps.map((step,i)=><li key={i}><strong>{step.status}</strong> — {step.text}</li>)}</ol></section>:<section className="page-content"><h3>No plan yet</h3><p>A plan appears here when the agent writes a task list: Claude Code’s to-do list, a Codex plan, or a checklist from another agent. Short tasks often skip it.</p><p>To get one, send a message such as “Make a step-by-step plan first and keep it updated as you work.” Steps then update here on their own.</p></section>)}
     queue={state ?? <QueueView session={session} tasks={detail.data?.tasks??[]}/>}
     agents={<>{child && <button className="secondary" onClick={()=>setChild(undefined)}>Back to agents</button>}<Subagents sessionId={session.id} childId={child} select={setChild} renderEvent={event=><EventCard event={event}/>}/></>}
     assistant={<section><h3>Assistant</h3><p className="wb-muted">Ask the Relay assistant about this workspace, launch sessions or route instructions. It runs in its own drawer and keeps this conversation in place.</p>{showHelper ? <button type="button" className="wb-primary" onClick={showHelper}>Open assistant</button> : <p className="wb-muted">The assistant is available to administrator devices.</p>}</section>}
@@ -892,12 +944,14 @@ function Conversation({
   route,
   navigate,
   showHelper,
+  openAgentTerminal,
 }: {
   session: SessionView;
   connection: string;
   route: Route;
   navigate: (route: Route) => void;
   showHelper?: () => void;
+  openAgentTerminal?: () => void;
 }) {
   const query = useQueryClient();
   const detail = useQuery<Detail>({
@@ -1773,7 +1827,7 @@ function Conversation({
             <ChevronRight size={20} />
           </button>
         )}
-        {session.ownership === 'herdr-cli' &&
+        {hasTerminal(session) &&
           !['ended', 'offline', 'done'].includes(session.status) &&
           pending.length === 0 && (
             <TerminalPrompt
@@ -1782,9 +1836,12 @@ function Conversation({
               canEscape={canEscape}
               canAnswer={
                 session.connected &&
-                (session.capabilities.sendMessage || session.capabilities.steerActiveTurn)
+                (session.capabilities.sendMessage ||
+                  session.capabilities.steerActiveTurn ||
+                  session.ownership === 'observed')
               }
               busy={command.isPending || send.isPending}
+              openTerminal={openAgentTerminal}
               escape={() => command.mutateAsync({ line: '/esc', preserveDraft: true })}
             />
           )}
@@ -2399,14 +2456,10 @@ function InteractionCard({
         {approval ? 'Permission request' : 'Your input is needed'}
         <span>{active ? 'Pending' : i.status}</span>
       </div>
-      <h3 id={`${idPrefix}question-${i.id}`}>{i.prompt}</h3>
-      {!!(i.metadata.input || i.metadata.command) && (
-        <pre className="approval-preview">
-          {typeof i.metadata.command === 'string'
-            ? i.metadata.command
-            : JSON.stringify(i.metadata.input, null, 2)}
-        </pre>
-      )}
+      <h3 id={`${idPrefix}question-${i.id}`}>
+        {i.metadata.command && i.prompt === i.metadata.command ? 'Allow this command?' : i.prompt}
+      </h3>
+      <ApprovalContext metadata={i.metadata} />
       {i.route === 'dsh-native' || i.metadata.questionFormat === 'choice-batch' ? (
         <DshQuestions
           questions={i.metadata.dshQuestions as any}
@@ -2516,167 +2569,6 @@ function InteractionCard({
           : 'This request is no longer available. Check the agent’s latest state.'}
       </p>
     </section>
-  );
-}
-function QueueView({ session, tasks }: { session: SessionView; tasks: Task[] }) {
-  const query = useQueryClient();
-  const [editing, setEditing] = useState<Task>();
-  const [prompt, setPrompt] = useState('');
-  const mutation = useMutation({
-    mutationFn: ({
-      url,
-      method = 'POST',
-      body,
-    }: {
-      url: string;
-      method?: string;
-      body?: unknown;
-    }) => api(url, { method, body: body === undefined ? undefined : JSON.stringify(body) }),
-    onSuccess: () => {
-      setEditing(undefined);
-      void query.invalidateQueries({ queryKey: ['detail', session.id] });
-    },
-  });
-  const base = `/api/sessions/${session.id}`;
-  const pending = tasks.filter((t) => t.status === 'pending');
-  const reorder = (id: string, direction: number) => {
-    const ids = pending.map((t) => t.id);
-    const index = ids.indexOf(id);
-    const target = index + direction;
-    if (target < 0 || target >= ids.length) return;
-    [ids[index], ids[target]] = [ids[target], ids[index]];
-    mutation.mutate({ url: `${base}/queue`, body: { order: ids } });
-  };
-  return (
-    <div className="page-content">
-      <div className="section-intro">
-        <div>
-          <h3>Next in line</h3>
-          <p>Tasks run one at a time after the agent is ready and pending requests are resolved.</p>
-        </div>
-        {session.capabilities.queueTask && (
-          <button
-            className="secondary"
-            disabled={mutation.isPending}
-            onClick={() =>
-              mutation.mutate({ url: `${base}/queue`, body: { paused: !session.queuePaused } })
-            }
-          >
-            {session.queuePaused ? <Play size={17} /> : <Pause size={17} />}{' '}
-            {session.queuePaused ? 'Resume' : 'Pause'}
-          </button>
-        )}
-      </div>
-      {session.queuePaused && (
-        <p className="connection-banner">Dispatch is paused. Pending work stays saved.</p>
-      )}
-      {tasks.length === 0 && (
-        <Empty title="Nothing queued">
-          Add an instruction from the conversation. It stays saved even if this device disconnects.
-        </Empty>
-      )}
-      {tasks.map((t, index) => (
-        <article className="task-card" key={t.id}>
-          <div className="task-heading">
-            <span className="task-number">{index + 1}</span>
-            <span className={`task-status ${t.status}`}>{t.status}</span>
-            <time>{when(t.createdAt)}</time>
-          </div>
-          <p>{t.prompt}</p>
-          {t.error && <p className="error">{t.error}</p>}
-          {t.status === 'pending' && session.capabilities.queueTask && (
-            <div className="task-actions">
-              <button
-                onClick={() => {
-                  setEditing(t);
-                  setPrompt(t.prompt);
-                }}
-              >
-                Edit
-              </button>
-              <IconButton
-                label="Move task up"
-                disabled={pending[0]?.id === t.id || mutation.isPending}
-                onClick={() => reorder(t.id, -1)}
-              >
-                <ArrowUp size={18} />
-              </IconButton>
-              <IconButton
-                label="Move task down"
-                disabled={pending.at(-1)?.id === t.id || mutation.isPending}
-                onClick={() => reorder(t.id, 1)}
-              >
-                <ArrowDown size={18} />
-              </IconButton>
-              <button
-                className="danger-text"
-                disabled={mutation.isPending}
-                onClick={() => mutation.mutate({ url: `${base}/tasks/${t.id}`, method: 'DELETE' })}
-              >
-                Cancel task
-              </button>
-            </div>
-          )}
-        </article>
-      ))}
-      {mutation.error && (
-        <p role="alert" className="error">
-          {mutation.error.message}
-        </p>
-      )}
-      {editing && (
-        <Dialog title="Edit queued task" close={() => setEditing(undefined)}>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              mutation.mutate({
-                url: `${base}/tasks/${editing.id}`,
-                method: 'PATCH',
-                body: { prompt },
-              });
-            }}
-          >
-            <label>
-              Instruction
-              <textarea
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                rows={5}
-                required
-              />
-            </label>
-            <button className="primary" disabled={mutation.isPending}>
-              Save task
-            </button>
-          </form>
-        </Dialog>
-      )}
-    </div>
-  );
-}
-function Dialog({
-  title,
-  close,
-  children,
-}: {
-  title: string;
-  close: () => void;
-  children: ReactNode;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    ref.current?.showModal();
-  }, []);
-  return (
-    <dialog ref={ref} aria-label={title} onCancel={close} className="dialog">
-      <header>
-        <h2>{title}</h2>
-        <IconButton label="Close dialog" onClick={close}>
-          <X size={22} />
-        </IconButton>
-      </header>
-      {children}
-    </dialog>
   );
 }
 function SessionDetails({
@@ -2862,9 +2754,13 @@ function Attention({
             >
               <CircleHelp size={24} aria-hidden="true" />
               <span>
-                <strong>{s.project}</strong>
+                <strong>{sessionLabel(s)}</strong>
                 <small>
-                  {s.pendingCount} request{s.pendingCount > 1 ? 's' : ''} waiting · {s.harness}
+                  {(s.pendingKinds ?? []).map((k) => requestKinds[k] ?? 'Question').filter((k, i, all) => all.indexOf(k) === i).join(', ') || 'Request'}{' '}
+                  · {s.pendingCount} waiting
+                </small>
+                <small>
+                  {s.project} · {agentLabel(s.harness)} · {s.hostId}
                 </small>
               </span>
               <ChevronRight aria-hidden="true" />
@@ -2898,6 +2794,7 @@ function SettingsView({ admin, back }: { admin: boolean; back: () => void }) {
   const [theme, setTheme] = useState(localStorage.getItem('relay-theme') ?? 'workbench');
   const [accent, setAccent] = useState(localStorage.getItem('relay-accent') ?? 'teal');
   const [revoke, setRevoke] = useState<string>();
+  const revoking = devices.data?.devices.find((d: any) => d.id === revoke);
   const mutation = useMutation({
     mutationFn: ({ url, method, body }: { url: string; method: string; body?: unknown }) =>
       api(url, { method, body: body ? JSON.stringify(body) : undefined }),
@@ -2922,7 +2819,28 @@ function SettingsView({ admin, back }: { admin: boolean; back: () => void }) {
     <>
       <PageHeader title="Settings" back={back} />
       <div className="page-content settings-content">
-        <section>
+        <nav className="settings-nav" aria-label="Settings sections">
+          {[
+            ['hosts', 'Hosts'],
+            ['appearance', 'Appearance'],
+            ['reading', 'Reading'],
+            ['notifications', 'Notifications'],
+            ['devices', 'Devices'],
+          ].map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => {
+                const target = document.getElementById(`settings-${id}`);
+                target?.scrollIntoView({ block: 'start' });
+                target?.focus({ preventScroll: true });
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+        <section id="settings-hosts" tabIndex={-1}>
           <h3>Hosts & connection</h3>
           <p>Your gateway discovers existing Herdr sessions automatically.</p>
           {hosts.data?.hosts.map((h: any) => (
@@ -2947,7 +2865,7 @@ function SettingsView({ admin, back }: { admin: boolean; back: () => void }) {
             your phone.
           </p>
         </section>
-        <section>
+        <section id="settings-appearance" tabIndex={-1}>
           <h3>Appearance</h3>
           <label>
             Theme
@@ -2978,14 +2896,17 @@ function SettingsView({ admin, back }: { admin: boolean; back: () => void }) {
                 >
                   <span className="accent-swatch" style={{ background: color }} />
                   <span>{label}</span>
+                  {accent === value && <Check size={16} aria-hidden="true" />}
                 </button>
               ))}
             </div>
           </fieldset>
         </section>
-        <ReadingPreferences />
+        <div id="settings-reading" tabIndex={-1}>
+          <ReadingPreferences />
+        </div>
         <InstallApp />
-        <section>
+        <section id="settings-notifications" tabIndex={-1}>
           <h3>Notifications</h3>
           <p>Get a notification when an agent needs input, a task completes, or a session fails.</p>
           <button
@@ -3003,7 +2924,7 @@ function SettingsView({ admin, back }: { admin: boolean; back: () => void }) {
             delivery is not implemented.
           </p>
         </section>
-        <section>
+        <section id="settings-devices" tabIndex={-1}>
           <h3>Devices & permissions</h3>
           {admin && (
             <button
@@ -3034,9 +2955,17 @@ function SettingsView({ admin, back }: { admin: boolean; back: () => void }) {
           {devices.data?.devices.map((d: any) => (
             <div className="device-row" key={d.id}>
               <div>
-                <strong>{d.name}</strong>
+                <strong>
+                  {d.name}
+                  {d.current && <span className="device-current">This device</span>}
+                </strong>
                 <small>
                   {d.revoked ? 'Revoked' : d.admin ? 'Administrator' : 'Registered device'}
+                  {d.id.startsWith('tailscale:') ? ' · Signed in through Tailscale' : ''}
+                </small>
+                <small>
+                  {d.last_seen ? `Last seen ${exactTime(d.last_seen)}` : 'Last seen: not recorded yet'}
+                  {d.created_at ? ` · Added ${new Date(d.created_at).toLocaleDateString()}` : ''}
                 </small>
                 {admin &&
                   !d.admin &&
@@ -3076,7 +3005,11 @@ function SettingsView({ admin, back }: { admin: boolean; back: () => void }) {
                   ))}
               </div>
               {!d.revoked && (
-                <button className="danger-text" onClick={() => setRevoke(d.id)}>
+                <button
+                  className="danger-text"
+                  aria-label={`Revoke ${d.name}`}
+                  onClick={() => setRevoke(d.id)}
+                >
                   Revoke
                 </button>
               )}
@@ -3097,8 +3030,22 @@ function SettingsView({ admin, back }: { admin: boolean; back: () => void }) {
           Sign out
         </button>
         {revoke && (
-          <Dialog title="Revoke this device?" close={() => setRevoke(undefined)}>
-            <p>This device will lose access immediately.</p>
+          <Dialog
+            title={`Revoke ${revoking?.name ?? 'this device'}?`}
+            close={() => setRevoke(undefined)}
+          >
+            {revoking?.current && (
+              <p role="alert" className="error">
+                This is the device you are using now. You will be signed out of Relay here.
+              </p>
+            )}
+            <p>
+              It is signed out immediately and can no longer read or control any session.{' '}
+              {revoke.startsWith('tailscale:')
+                ? 'Relay will keep refusing it over Tailscale, and there is no undo in the app.'
+                : 'To use it again, pair it with a new key from an administrator device.'}{' '}
+              Agents and their work keep running.
+            </p>
             <button
               className="danger"
               onClick={() =>

@@ -1,4 +1,4 @@
-import { redact, type Interaction, type Session } from '@harnessrc/protocol';
+import { hasTerminal, redact, type Interaction, type Session } from '@harnessrc/protocol';
 import type { Runtime } from './runtime.ts';
 
 /** Most characters of screen text returned; the prompt sits at the bottom, so the tail is kept. */
@@ -10,6 +10,45 @@ export function hasOpenInteraction(interactions: Interaction[], now = Date.now()
   return interactions.some((i) => OPEN.includes(i.status) && Date.parse(i.expiresAt) > now);
 }
 
+/** A just-answered prompt can stay on screen this long before the agent redraws. */
+const SETTLE_MS = 5000;
+/** Longest an answered prompt may explain a "blocked" status that never cleared. */
+const LEFTOVER_MS = 120_000;
+
+/**
+ * True when "blocked" is left over from a request already answered in Relay: either the answer was
+ * given moments ago, or the agent has worked since and never became unblocked in between. A block
+ * that began after the answer is a new prompt and is always shown.
+ */
+export function answeredBlock(
+  interactions: Interaction[],
+  blockedSince: number | undefined,
+  lastProgress: number,
+  now = Date.now(),
+) {
+  const answered = Math.max(
+    0,
+    ...interactions.map((i) =>
+      ['answered', 'resolved'].includes(i.status) ? Date.parse(i.respondedAt ?? '') || 0 : 0,
+    ),
+  );
+  if (!answered || now - answered > LEFTOVER_MS) return false;
+  if (blockedSince === undefined || blockedSince > answered) return false;
+  return now - answered < SETTLE_MS || lastProgress > answered;
+}
+
+/** When the agent last reported activity of its own, ignoring Relay's approval bookkeeping. */
+export function lastProgress(runtime: Runtime, id: string) {
+  const row = runtime.store.db
+    .prepare(
+      `SELECT MAX(json_extract(body,'$.timestamp')) AS at FROM (
+        SELECT body FROM events WHERE session_id=? ORDER BY sequence DESC LIMIT 50
+      ) WHERE json_extract(body,'$.kind') NOT IN ('approval.request','approval.response','question','task.queued')`,
+    )
+    .get(id);
+  return Date.parse(String(row?.at ?? '')) || 0;
+}
+
 /**
  * Some prompts exist only in the terminal: a Claude Code question asked while the gateway was
  * down (the hook fails open), or a startup menu such as Claude's folder-trust check or Codex's
@@ -18,7 +57,7 @@ export function hasOpenInteraction(interactions: Interaction[], now = Date.now()
  */
 export function terminalPromptEligible(session: Session, interactions: Interaction[]) {
   return (
-    session.ownership === 'herdr-cli' &&
+    hasTerminal(session) &&
     !!session.paneId &&
     !['ended', 'offline', 'done'].includes(session.status) &&
     !hasOpenInteraction(interactions)
@@ -105,6 +144,7 @@ async function readScreen(runtime: Runtime, id: string) {
   if (!terminalPromptEligible(session, runtime.store.interactions(id))) return undefined;
   const client = runtime.clients.get(session.hostId);
   if (!client) return undefined;
+  if (runtime.blockAnswered(id)) return undefined;
   // The pane comes from the stored session and must still belong to it before it is read.
   await runtime.assertBinding(session);
   const { read } = await client.request('pane.read', {
@@ -112,8 +152,19 @@ async function readScreen(runtime: Runtime, id: string) {
     source: 'visible',
     lines: 80,
   });
-  const text = cleanScreen(String(read?.text ?? ''));
-  return { session, client, text, menu: parseMenu(text) };
+  const visible = cleanScreen(String(read?.text ?? ''));
+  let text = visible;
+  // A pane only a few rows high shows the key hint and not the question. Add the lines above it to
+  // read; options still come only from what is on screen, since older lines may be stale.
+  if (visible.split('\n').length < 8) {
+    const { read: recent } = await client.request('pane.read', {
+      pane_id: session.paneId,
+      source: 'recent',
+      lines: 40,
+    });
+    text = cleanScreen(String(recent?.text ?? '')) || visible;
+  }
+  return { session, client, text, menu: parseMenu(visible) };
 }
 
 /**
@@ -123,10 +174,19 @@ async function readScreen(runtime: Runtime, id: string) {
 export async function terminalPrompt(runtime: Runtime, id: string) {
   const read = await readScreen(runtime, id);
   if (!read || (read.session.status !== 'blocked' && !read.menu)) return undefined;
-  return { text: read.text, menu: read.menu, readAt: new Date().toISOString() };
+  return {
+    text: read.text,
+    menu: read.menu,
+    // Codex cuts a long command to fit the pane: "[… 21 lines] ^a view all".
+    // The full-screen reader that key opens; `q` closes it.
+    pager: PAGER.test(read.text),
+    truncated: /(?:\^|ctrl[ +-]?)a\b[^\n]{0,20}\bview all\b/i.test(read.text),
+    readAt: new Date().toISOString(),
+  };
 }
 
-const KEYS = ['up', 'down', 'enter', 'esc'] as const;
+const PAGER = /\bq\b[^\n]{0,12}\bto (?:quit|close)\b/i;
+const KEYS = ['up', 'down', 'enter', 'esc', 'ctrl+a', 'q'] as const;
 const answering = new Set<string>();
 export class TerminalPromptChanged extends Error {
   statusCode = 409;
@@ -152,6 +212,8 @@ export async function answerTerminalPrompt(
     let keys: string[];
     if ('key' in body) {
       if (!KEYS.includes(body.key)) throw new Error('Key not allowed');
+      if (body.key === 'q' && !PAGER.test(read.text))
+        throw new TerminalPromptChanged('The full view is already closed.');
       keys = [body.key];
     } else {
       const { menu } = read;

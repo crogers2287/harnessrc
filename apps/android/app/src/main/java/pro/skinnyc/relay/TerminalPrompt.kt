@@ -12,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -35,6 +36,11 @@ private val OPEN_REQUESTS = setOf("pending", "responding", "answered", "uncertai
 
 private val ENDED = setOf("ended", "offline", "done")
 
+/** A startup question comes before the agent has a native session, so Relay lists it as unbound. */
+fun hasTerminal(session: Session): Boolean =
+    session.data.str("ownership") == "herdr-cli" ||
+        (session.data.str("ownership") == "observed" && session.data.str("nativeSessionId").startsWith("unbound:"))
+
 /**
  * A live terminal session with no question Relay can still act on. The gateway then shows the
  * screen only when the agent is blocked or a highlighted menu (trust prompt, picker) is on screen.
@@ -43,7 +49,7 @@ private val ENDED = setOf("ended", "offline", "done")
 fun terminalPromptEligible(session: Session?, interactions: List<JSONObject>, now: Long): Boolean =
     session != null &&
         session.status !in ENDED &&
-        session.data.str("ownership") == "herdr-cli" &&
+        hasTerminal(session) &&
         interactions.none { request ->
             request.str("status") in OPEN_REQUESTS &&
                 runCatching { Instant.parse(request.str("expiresAt")).toEpochMilli() > now }.getOrDefault(false)
@@ -63,7 +69,7 @@ fun terminalPromptText(result: JSONObject): String? {
 /** A menu the gateway found on screen: its options and the highlighted one. */
 data class TerminalMenu(val options: List<String>, val selected: Int)
 
-data class TerminalScreen(val text: String, val menu: TerminalMenu?)
+data class TerminalScreen(val text: String, val menu: TerminalMenu?, val truncated: Boolean = false, val pager: Boolean = false)
 
 fun terminalMenu(result: JSONObject): TerminalMenu? {
     val menu = result.optJSONObject("menu") ?: return null
@@ -99,7 +105,7 @@ fun TerminalPromptCard(vm: RelayModel, canEscape: Boolean) {
             while (true) {
                 current = try {
                     val body = vm.api.api("/api/sessions/$id/terminal-prompt")
-                    terminalPromptText(body)?.let { TerminalScreen(it, terminalMenu(body)) }
+                    terminalPromptText(body)?.let { TerminalScreen(it, terminalMenu(body), body.optBoolean("truncated"), body.optBoolean("pager")) }
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     null
@@ -112,7 +118,7 @@ fun TerminalPromptCard(vm: RelayModel, canEscape: Boolean) {
     if (!eligible) return
     val screen = shown.text
     val menu = shown.menu
-    val canAnswer = session?.data?.optBoolean("connected") == true && (session.can("sendMessage") || session.can("steerActiveTurn"))
+    val canAnswer = session?.data?.optBoolean("connected") == true && (session.can("sendMessage") || session.can("steerActiveTurn") || session.data.str("ownership") == "observed")
     fun answer(body: JSONObject) {
         if (answering) return
         answering = true
@@ -132,6 +138,7 @@ fun TerminalPromptCard(vm: RelayModel, canEscape: Boolean) {
             }
         }
     }
+    var expanded by remember(id) { mutableStateOf(false) }
     val vertical = rememberScrollState()
     // The prompt and its choices sit at the bottom of the screen.
     LaunchedEffect(screen) { vertical.scrollTo(vertical.maxValue) }
@@ -151,14 +158,34 @@ fun TerminalPromptCard(vm: RelayModel, canEscape: Boolean) {
                 Icon(Icons.Outlined.Terminal, null, Modifier.size(18.dp))
                 Text(
                     if (menu != null) "The terminal is asking" else "Waiting on a prompt in the terminal",
-                    Modifier.semantics { heading() },
+                    Modifier.weight(1f).semantics { heading() },
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
+                TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Shrink" else "Expand", color = wb.noticeText) }
             }
+            if (shown.pager || shown.truncated)
+                Column(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        if (shown.pager) "Showing the full request. Close it to get back to the choices."
+                        else "Part of this request is hidden. Read all of it before you approve.",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (canAnswer)
+                        Button(
+                            onClick = {
+                                if (!shown.pager) expanded = true
+                                answer(JSONObject().put("key", if (shown.pager) "q" else "ctrl+a"))
+                            },
+                            enabled = !answering,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            shape = WorkbenchShape,
+                        ) { Text(if (shown.pager) "Close full request" else "View all (Ctrl+A)") }
+                }
             Box(
                 Modifier.fillMaxWidth()
-                    .heightIn(max = 220.dp)
+                    .heightIn(max = if (expanded) (LocalConfiguration.current.screenHeightDp * 0.5f).dp else 220.dp)
                     .background(wb.term)
                     .verticalScroll(vertical)
                     .horizontalScroll(rememberScrollState())
@@ -224,6 +251,9 @@ fun TerminalPromptCard(vm: RelayModel, canEscape: Boolean) {
                 Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp),
                 style = MaterialTheme.typography.bodySmall,
             )
+            TextButton(onClick = { vm.terminalView = "agent" }, modifier = Modifier.padding(horizontal = 4.dp).heightIn(min = 48.dp)) {
+                Text("Open agent terminal", color = wb.noticeText)
+            }
             if (result.isNotBlank())
                 Text(result, Modifier.padding(start = 10.dp, end = 10.dp, top = 4.dp), style = MaterialTheme.typography.bodySmall)
             if (canEscape)

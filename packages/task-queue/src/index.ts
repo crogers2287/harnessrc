@@ -138,6 +138,40 @@ export class TaskQueue {
     this.store.saveTask(t);
     return t;
   }
+  /** Close a task whose delivery cannot be confirmed, so it stops holding up the queue. */
+  dismiss(sessionId: string, id: string) {
+    const t = this.store.task(id);
+    const orphaned =
+      t.status === 'running' && t.generation !== this.store.session(sessionId).generation;
+    if (t.sessionId !== sessionId || !(['uncertain', 'failed'].includes(t.status) || orphaned))
+      throw new Error('Only failed or unconfirmed tasks can be dismissed');
+    t.status = 'cancelled';
+    t.error = 'Dismissed. It may have reached the agent.';
+    this.store.saveTask(t);
+    return t;
+  }
+  /**
+   * Queue the same instruction again as a new task. Only ever on request: an unconfirmed task may
+   * already have reached the agent. The caller's key makes a double tap queue it once.
+   */
+  retry(sessionId: string, id: string, idempotencyKey: string) {
+    const t = this.store.task(id);
+    if (t.sessionId !== sessionId) throw new Error('Task belongs to another session');
+    const replay = this.store.tasks(sessionId).some((x) => x.idempotencyKey === idempotencyKey);
+    if (!replay && !['failed', 'uncertain', 'cancelled'].includes(t.status))
+      throw new Error('Only failed, unconfirmed or cancelled tasks can be queued again');
+    const task = this.add(sessionId, {
+      prompt: t.prompt,
+      attachments: t.attachments,
+      idempotencyKey,
+    });
+    if (['failed', 'uncertain'].includes(t.status)) {
+      t.status = 'cancelled';
+      t.error = 'Queued again as a new task.';
+      this.store.saveTask(t);
+    }
+    return task;
+  }
   reorder(sessionId: string, ids: string[]) {
     return this.store.transaction(() => {
       const pending = this.store.tasks(sessionId).filter((t) => t.status === 'pending');
@@ -205,7 +239,12 @@ export class TaskQueue {
           .some((i) => ['pending', 'responding', 'answered', 'uncertain'].includes(i.status)) ||
         this.store
           .tasks(sessionId)
-          .some((t) => ['running', 'dispatching', 'uncertain'].includes(t.status))
+          .some(
+            // Work sent to a replaced process cannot finish here, so it must not hold the queue.
+            (t) =>
+              t.generation === s.generation &&
+              ['running', 'dispatching', 'uncertain'].includes(t.status),
+          )
       )
         return;
       const task = this.store.transaction(() => {

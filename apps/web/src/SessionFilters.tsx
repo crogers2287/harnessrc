@@ -5,6 +5,7 @@ import {
   defaultFilters,
   filterSessions,
   isSaved,
+  topLevelSessions,
   type SessionFilters as Filters,
 } from './session-filters.ts';
 export function SessionFilters({
@@ -12,6 +13,8 @@ export function SessionFilters({
   value,
   onChange,
   count,
+  nested = 0,
+  total,
   groupByDir,
   onGroupByDir,
 }: {
@@ -19,6 +22,10 @@ export function SessionFilters({
   value: Filters;
   onChange: (value: Filters) => void;
   count: number;
+  /** Subagent sessions left out of the list. */
+  nested?: number;
+  /** All sessions in this collection before filters. */
+  total?: number;
   groupByDir: boolean;
   onGroupByDir: (value: boolean) => void;
 }) {
@@ -41,8 +48,10 @@ export function SessionFilters({
               aria-pressed={value.scope === scope}
               onClick={() => update({ scope, status: 'all', host: 'all', cwd: 'all' })}
             >
-              {scope === 'live' ? 'Live' : 'History'}{' '}
-              <span>{sessions.filter((s) => (scope === 'history') === isSaved(s)).length}</span>
+              {scope === 'live' ? 'Live' : 'Archived'}{' '}
+              <span>
+                {topLevelSessions(filterSessions(sessions, { ...defaultFilters, scope })).length}
+              </span>
             </button>
           ))}
         </div>
@@ -128,7 +137,12 @@ export function SessionFilters({
       </details>
       <div className="filter-summary">
         <span role="status">
-          {count} {value.scope === 'history' ? 'saved' : 'live'} session{count === 1 ? '' : 's'}
+          {count}
+          {total !== undefined && total !== count ? ` of ${total}` : ''}{' '}
+          {value.scope === 'history' ? 'archived' : 'live'} session
+          {(total ?? count) === 1 ? '' : 's'}
+          {nested > 0 &&
+            ` · ${nested} subagent${nested === 1 ? '' : 's'} listed under their parents`}
         </span>
         {filtered && (
           <button

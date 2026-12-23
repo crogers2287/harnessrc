@@ -308,7 +308,7 @@ export function SessionActions({
         <div>
           <p>
             {mode === 'archive'
-              ? 'Move this conversation to History. The agent and queued work keep running; you can reopen it anytime.'
+              ? 'Move this conversation to Archived sessions. The agent and queued work keep running; you can reopen it anytime.'
               : 'Stop the agent’s current work. The conversation and queued follow-ups remain saved.'}
           </p>
           <div className="session-action-confirm">
@@ -324,7 +324,7 @@ export function SessionActions({
                 ? 'Applying…'
                 : mode === 'interrupt'
                   ? 'Stop turn'
-                  : 'Move to History'}
+                  : 'Archive session'}
             </button>
           </div>
         </div>

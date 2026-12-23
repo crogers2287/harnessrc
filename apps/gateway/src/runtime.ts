@@ -1,4 +1,5 @@
 import { ClaudeQuestions } from './claude-questions.ts';
+import { answeredBlock, lastProgress } from './terminal-prompt.ts';
 import { ClaudeGoals } from '../../../packages/adapters/src/transcripts.ts';
 import { SubagentReader } from '../../../packages/adapters/src/subagents.ts';
 import {
@@ -437,6 +438,12 @@ export class Runtime extends EventEmitter {
             this.store.saveInteraction(i);
           } /* Queue generation checks prevent delivery to replacements. */
         }
+        if (s.status !== 'blocked') this.blockedSince.delete(s.id);
+        else {
+          if (!this.blockedSince.has(s.id)) this.blockedSince.set(s.id, Date.now());
+          // Herdr can keep reporting a prompt that was already answered here.
+          if (this.blockAnswered(s.id)) s.status = 'working';
+        }
         await this.linkTeammate(s);
         s.parentSessionId ??= old?.parentSessionId;
         this.store.saveSession(s);
@@ -578,6 +585,15 @@ export class Runtime extends EventEmitter {
     return read.finally(() => {
       if (this.reading.get(s.id) === read) this.reading.delete(s.id);
     });
+  }
+  /** When each session was first seen blocked without a break; lost on restart, which is safe. */
+  private blockedSince = new Map<string, number>();
+  blockAnswered(id: string) {
+    return answeredBlock(
+      this.store.interactions(id),
+      this.blockedSince.get(id),
+      lastProgress(this, id),
+    );
   }
   async tick() {
     if (this.tickBusy) return;

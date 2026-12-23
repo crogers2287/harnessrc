@@ -13,7 +13,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
@@ -27,6 +29,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
@@ -48,7 +52,7 @@ fun TerminalPanel(vm: RelayModel, onHide: () -> Unit, modifier: Modifier = Modif
     val session = vm.session ?: return
     val key = terminalContextKey(session)
     BackHandler(onBack = onHide)
-    key(session.id, key) {
+    key(session.id, key, vm.terminalView) {
         TerminalBody(vm, session, key, onHide, modifier)
     }
 }
@@ -63,7 +67,8 @@ private fun TerminalBody(
 ) {
     val configuration = LocalConfiguration.current
     val density = LocalDensity.current
-    var fraction by rememberSaveable { mutableFloatStateOf(0.4f) }
+    // The agent's prompts are often longer than a small panel.
+    var fraction by rememberSaveable { mutableFloatStateOf(if (vm.terminalView == "agent") 0.6f else 0.4f) }
     val hostId = session.data.str("hostId")
 
     Column(
@@ -96,6 +101,12 @@ private fun TerminalBody(
                         RoundedCornerShape(2.dp),
                     )
             )
+        }
+
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("agent" to "Agent (${session.data.str("harness")})", "shell" to "Your shell").forEach { (view, label) ->
+                FilterChip(selected = vm.terminalView == view, onClick = { vm.terminalView = view }, label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
+            }
         }
 
         if (key == null) {
@@ -132,7 +143,7 @@ private fun TerminalBody(
             return@Column
         }
 
-        TerminalSession(vm, session, key, onHide, density, Modifier.fillMaxWidth().weight(1f))
+        TerminalSession(vm, session, key, vm.terminalView == "agent", onHide, density, Modifier.fillMaxWidth().weight(1f))
     }
 }
 
@@ -141,6 +152,7 @@ private fun TerminalSession(
     vm: RelayModel,
     session: Session,
     key: String,
+    agent: Boolean,
     onHide: () -> Unit,
     density: Density,
     modifier: Modifier,
@@ -152,6 +164,11 @@ private fun TerminalSession(
     var status by remember(session.id, key) { mutableStateOf("Checking…") }
     var errorMessage by remember(session.id, key) { mutableStateOf<String?>(null) }
     var canRetryProvision by remember(session.id, key) { mutableStateOf(false) }
+    var control by remember(session.id, key) { mutableStateOf(true) }
+    var takeover by remember(session.id, key) { mutableStateOf(false) }
+    var live by remember(session.id, key) { mutableStateOf(false) }
+    var refused by remember(session.id, key) { mutableStateOf<TerminalFrame.Refused?>(null) }
+    val harness = session.data.str("harness")
     var ctrlArmed by remember(session.id, key) { mutableStateOf(false) }
     val webViewRef = remember(session.id, key) { AtomicReference<WebView?>(null) }
     val socketRef = remember(session.id, key) { AtomicReference<WebSocket?>(null) }
@@ -204,6 +221,8 @@ private fun TerminalSession(
     LaunchedEffect(session.id, key, attempt) {
         // One socket per context: drop any previous one before a manual retry/reconnect.
         ready.set(false)
+        live = false
+        refused = null
         socketRef.getAndSet(null)?.close(1000, null)
         status = "Checking…"
         errorMessage = null
@@ -221,14 +240,16 @@ private fun TerminalSession(
             canRetryProvision = true
             return@LaunchedEffect
         }
-        status = "Starting shell…"
-        try {
-            vm.api.api(terminalPath(session.id), "POST", terminalProvisionBody(key))
-        } catch (e: Exception) {
-            status = ""
-            errorMessage = e.message
-            canRetryProvision = true
-            return@LaunchedEffect
+        if (!agent) {
+            status = "Starting shell…"
+            try {
+                vm.api.api(terminalPath(session.id), "POST", terminalProvisionBody(key))
+            } catch (e: Exception) {
+                status = ""
+                errorMessage = e.message
+                canRetryProvision = true
+                return@LaunchedEffect
+            }
         }
         canRetryProvision = false
         status = "Connecting…"
@@ -239,8 +260,15 @@ private fun TerminalSession(
                 if (socketRef.get() !== webSocket) return
                 when (val frame = parseTerminalFrame(text)) {
                     TerminalFrame.Ready -> {
-                        ready.set(true)
-                        status = "Connected"
+                        // Watchers may not type; the gateway ignores their input too.
+                        ready.set(!agent || control)
+                        live = true
+                        status = when {
+                            !agent -> "Connected"
+                            control -> "Keys go to $harness"
+                            else -> "Watching"
+                        }
+                        if (agent && !control) return
                         socketRef.get()?.send(terminalResizeMessage(cols.get(), rows.get()))
                     }
                     is TerminalFrame.Output -> {
@@ -253,6 +281,7 @@ private fun TerminalSession(
                             )
                         }
                     }
+                    is TerminalFrame.Refused -> refused = frame
                     null -> Unit
                 }
             }
@@ -264,6 +293,14 @@ private fun TerminalSession(
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (socketRef.get() !== webSocket) return
                 ready.set(false)
+                live = false
+                if (agent && code == AGENT_PANE_TAKEN) {
+                    // Keep watching; taking the keyboard back is the user's choice.
+                    control = false
+                    takeover = false
+                    attempt++
+                    return
+                }
                 status = ""
                 errorMessage = reason.ifBlank { "Terminal disconnected" }
             }
@@ -271,11 +308,15 @@ private fun TerminalSession(
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (socketRef.get() !== webSocket) return
                 ready.set(false)
+                live = false
                 status = ""
                 errorMessage = t.message?.ifBlank { "Terminal disconnected" } ?: "Terminal disconnected"
             }
         }
-        socketRef.set(vm.api.websocket(terminalStreamPath(session.id, key, cols.get(), rows.get()), listener))
+        val path =
+            if (agent) agentPaneStreamPath(session.id, key, cols.get(), rows.get(), control, takeover)
+            else terminalStreamPath(session.id, key, cols.get(), rows.get())
+        socketRef.set(vm.api.websocket(path, listener))
     }
 
     DisposableEffect(session.id, key) {
@@ -286,6 +327,13 @@ private fun TerminalSession(
     }
 
     // Disarm the Ctrl highlight when the bridge receives the next input.
+    LaunchedEffect(refused) {
+        if (refused != null) {
+            delay(10_000)
+            refused = null
+        }
+    }
+
     LaunchedEffect(ctrlArmed) {
         if (!ctrlArmed) return@LaunchedEffect
         val start = inputEpoch.get()
@@ -311,7 +359,7 @@ private fun TerminalSession(
         ) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    "Terminal · ${session.title}",
+                    (if (agent) "Agent terminal · " else "Your shell · ") + session.title,
                     style = MaterialTheme.typography.titleSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -332,8 +380,10 @@ private fun TerminalSession(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 120.dp).padding(end = 8.dp),
+                    modifier = Modifier.widthIn(max = 160.dp).padding(end = 8.dp),
                 )
+            if (agent && live && !control)
+                TextButton(onClick = { control = true; takeover = true; attempt++ }) { Text("Take control") }
             ActionIcon(Icons.Outlined.Close, "Hide terminal", onClick = onHide)
         }
 
@@ -362,18 +412,37 @@ private fun TerminalSession(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.error,
                     )
-                    Button(onClick = { attempt++ }) {
+                    Button(onClick = { control = true; takeover = false; attempt++ }) {
                         Text(if (canRetryProvision) "Retry" else "Reconnect")
                     }
                 }
             }
         }
 
-        if (imeVisible) {
+        refused?.let { held ->
+            Row(
+                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    if (held.approval) "Not typed: a permission request is waiting, and a letter could approve it. Use the arrows, Enter or Esc, or answer the request in the chat."
+                    else "Not typed: a prompt is open, and a letter could answer it.",
+                    Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+                if (!held.approval)
+                    TextButton(onClick = { socketRef.get()?.send(agentTypeAnywayMessage()); refused = null }) { Text("Type anyway") }
+            }
+        }
+
+        // The agent's prompts are answered with these keys, so they stay visible without the keyboard.
+        if (if (agent) live && control else imeVisible) {
             Row(
                 Modifier
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 4.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
@@ -381,6 +450,8 @@ private fun TerminalSession(
                 fun sendKey(s: String) {
                     webViewRef.get()?.evaluateJavascript("window.relayKey(${JSONObject.quote(s)})", null)
                 }
+                if (agent) TextButton(onClick = { sendKey("\u0001") }) { Text("View all (Ctrl+A)") }
+                if (agent) TextButton(onClick = { sendKey("\r") }) { Text("Enter") }
                 TextButton(onClick = { sendKey("\u001b") }) { Text("Esc") }
                 TextButton(onClick = { sendKey("\t") }) { Text("Tab") }
                 TextButton(
@@ -398,6 +469,8 @@ private fun TerminalSession(
                 TextButton(onClick = { sendKey("\u001b[B") }) { Text("↓") }
                 TextButton(onClick = { sendKey("\u001b[D") }) { Text("←") }
                 TextButton(onClick = { sendKey("\u001b[C") }) { Text("→") }
+                if (agent) TextButton(onClick = { sendKey("\u001b[5~") }) { Text("PgUp") }
+                if (agent) TextButton(onClick = { sendKey("\u001b[6~") }) { Text("PgDn") }
             }
         }
     }

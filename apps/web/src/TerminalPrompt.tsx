@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { TerminalSquare } from 'lucide-react';
+import { Maximize2, Minimize2, TerminalSquare } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@harnessrc/client-sdk';
 
 type Menu = { options: string[]; selected: number };
-type Key = 'up' | 'down' | 'enter';
+type Key = 'up' | 'down' | 'enter' | 'ctrl+a' | 'q';
 const KEYS: { key: Key; label: string; name: string }[] = [
   { key: 'up', label: '↑', name: 'Up arrow' },
   { key: 'down', label: '↓', name: 'Down arrow' },
@@ -23,6 +23,7 @@ export function TerminalPrompt({
   canEscape,
   canAnswer,
   busy,
+  openTerminal,
   escape,
 }: {
   sessionId: string;
@@ -30,10 +31,18 @@ export function TerminalPrompt({
   canEscape: boolean;
   canAnswer: boolean;
   busy: boolean;
+  /** Opens the agent's own terminal at full size, where a cut-off prompt can be read. */
+  openTerminal?: () => void;
   escape: () => Promise<unknown>;
 }) {
   const query = useQueryClient();
-  const screen = useQuery<{ text: string; readAt: string; menu?: Menu }>({
+  const screen = useQuery<{
+    text: string;
+    readAt: string;
+    menu?: Menu;
+    truncated?: boolean;
+    pager?: boolean;
+  }>({
     queryKey: ['terminal-prompt', sessionId],
     queryFn: () => api(`/api/sessions/${sessionId}/terminal-prompt`),
     refetchInterval: blocked ? 3000 : 4000,
@@ -42,6 +51,8 @@ export function TerminalPrompt({
   const menu = screen.data?.menu;
   const [result, setResult] = useState<{ ok: boolean; text: string }>();
   const [sending, setSending] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const truncated = screen.data?.truncated;
   const block = useRef<HTMLPreElement>(null);
   const text = screen.data?.text;
   useEffect(() => {
@@ -89,7 +100,57 @@ export function TerminalPrompt({
       <div className="terminal-prompt-head">
         <TerminalSquare size={16} aria-hidden="true" />
         <strong id={`terminal-prompt-${sessionId}`}>Waiting on a prompt in the terminal</strong>
+        <button
+          type="button"
+          className="terminal-prompt-expand"
+          aria-expanded={expanded}
+          aria-controls={`terminal-prompt-screen-${sessionId}`}
+          onClick={() => setExpanded((open) => !open)}
+        >
+          {expanded ? (
+            <Minimize2 size={14} aria-hidden="true" />
+          ) : (
+            <Maximize2 size={14} aria-hidden="true" />
+          )}
+          {expanded ? 'Shrink' : 'Expand'}
+        </button>
       </div>
+      {screen.data?.pager && canAnswer && (
+        <div className="terminal-prompt-cut" role="note">
+          <span>Showing the full request. Close it to get back to the choices.</span>
+          <button
+            type="button"
+            className="primary"
+            disabled={sending || busy}
+            onClick={() => void answer({ key: 'q' }, 'Closed the full request.')}
+          >
+            Close full request
+          </button>
+        </div>
+      )}
+      {truncated && (
+        <div className="terminal-prompt-cut" role="note">
+          <span>Part of this request is hidden. Read all of it before you approve.</span>
+          {openTerminal && (
+            <button type="button" className="primary" onClick={openTerminal}>
+              Open full terminal
+            </button>
+          )}
+          {canAnswer && (
+            <button
+              type="button"
+              className="secondary"
+              disabled={sending || busy}
+              onClick={() => {
+                setExpanded(true);
+                void answer({ key: 'ctrl+a' }, 'Opened the full request.');
+              }}
+            >
+              View all (Ctrl+A)
+            </button>
+          )}
+        </div>
+      )}
       {menu && canAnswer && (
         <div className="terminal-prompt-options" role="group" aria-label="Terminal options">
           {menu.options.map((option, choice) => (
@@ -113,7 +174,8 @@ export function TerminalPrompt({
       )}
       <pre
         ref={block}
-        className="terminal-prompt-screen"
+        id={`terminal-prompt-screen-${sessionId}`}
+        className={`terminal-prompt-screen${expanded ? ' expanded' : ''}`}
         tabIndex={0}
         aria-label="Terminal screen (read-only)"
       >
@@ -138,6 +200,11 @@ export function TerminalPrompt({
               {label}
             </button>
           ))}
+        {openTerminal && !truncated && (
+          <button type="button" className="secondary" onClick={openTerminal}>
+            Open terminal
+          </button>
+        )}
         {canEscape && (
           <button
             type="button"

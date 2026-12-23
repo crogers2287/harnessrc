@@ -90,7 +90,10 @@ test('mobile chat: native approval, serial queued work, reconnect, and settings'
   await expect(page.getByRole('heading', { name: 'Atlas API', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Agent tasks', exact: true }).click();
   await page.getByText('Queued messages', { exact: true }).click();
-  await expect(page.getByText('completed', { exact: true })).toHaveCount(3, { timeout: 15000 });
+  await page.getByText(/^History \(/).click();
+  await expect(page.locator('.task-history .task-status.completed')).toHaveCount(3, {
+    timeout: 15000,
+  });
   await page.getByRole('button', { name: 'Back to sessions' }).click();
   await page.screenshot({ path: 'docs/screenshots/conversation-mobile.png' });
   const accessibility = await new AxeBuilder({ page })
@@ -873,7 +876,7 @@ test('DSH drawer separates saved history, combines filters, resets and preserves
   await page.getByRole('button', { name: 'DSH, 1 sessions', exact: true }).click();
   await expect(page.locator('.session-row')).toHaveCount(1);
   await expect(page.locator('.session-row')).toContainText('DSH live API');
-  await page.getByRole('button', { name: /^History/ }).click();
+  await page.getByRole('button', { name: /^Archived \d/ }).click();
   await expect(page.locator('.session-row')).toHaveCount(1);
   await expect(page.locator('.session-row')).toContainText('DSH saved website');
   await expect(page.locator('.session-row')).toContainText('Saved session');
@@ -1303,7 +1306,7 @@ test('holding a session opens its action sheet; rename and pin persist and scrol
   await page.getByRole('button', { name: 'Actions for Pinned mobile project' }).click();
   await page.getByRole('button', { name: 'Close conversation', exact: true }).click();
   await expect(page.getByText(/The agent and queued work keep running/)).toBeVisible();
-  await page.getByRole('button', { name: 'Move to History', exact: true }).click();
+  await page.getByRole('button', { name: 'Archive session', exact: true }).click();
   await expect(
     page.locator('.session-row').filter({ hasText: 'Pinned mobile project' }),
   ).toHaveCount(0);
@@ -1675,7 +1678,11 @@ test('notifications ignore ended-session floods and deduplicate native events ac
   expect(shown.options.tag).toBe(`relay-session:${sessions[0].id}`);
   expect(shown.options.renotify).toBe(false);
   await page.reload();
-  await page.getByRole('button', { name: 'Open sessions', exact: true }).waitFor();
+  await page
+    .getByRole('button', { name: 'Open sessions', exact: true })
+    .or(page.getByRole('heading', { name: 'Projects', exact: true }))
+    .first()
+    .waitFor();
   inject!({ type: 'event', event: { ...event, timestamp: new Date().toISOString() } });
   await page.waitForTimeout(200);
   expect(await page.evaluate(() => (window as any).testNotifications)).toHaveLength(0);
@@ -2205,7 +2212,8 @@ test('new project folder and confirmed launch permissions work on a phone', asyn
   await expect(page.locator('.folder-choice')).toContainText('/Phone project');
   await page.getByLabel('Session permissions', { exact: true }).selectOption('plan');
   await page.getByLabel('First message').fill('Plan the new project');
-  await page.getByRole('button', { name: 'Start session', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Start session', exact: true })).toBeDisabled();
+  await expect(page.locator('#launch-missing')).toContainText(/permissions/i);
   expect(launched).toBeUndefined();
   await page.getByLabel('Use these permissions for the new session').check();
   await page.getByLabel('First message').focus();

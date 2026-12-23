@@ -19,6 +19,8 @@ import org.json.JSONObject
 
 class RelayModel @JvmOverloads constructor(application: Application, private val selectionKey: String = "session") : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences("relay", 0)
+    /** Which terminal is open under the chat: "agent", "shell", or none. */
+    var terminalView by mutableStateOf<String?>(null)
     var colorMode by mutableStateOf(prefs.getString("colorMode", "system") ?: "system")
         private set
     var accentTheme by mutableStateOf(prefs.getString("accentTheme", "teal") ?: "teal")

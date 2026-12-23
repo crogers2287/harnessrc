@@ -112,7 +112,7 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
     var conversationActivity by rememberSaveable(vm.selected) { mutableStateOf(false) }
     var palette by rememberSaveable { mutableStateOf(false) }
     var workbench by rememberSaveable { mutableStateOf(false) }
-    var terminal by rememberSaveable { mutableStateOf(false) }
+    val terminal = vm.terminalView != null
     var cleanup by rememberSaveable { mutableStateOf(false) }
     val wide = LocalConfiguration.current.screenWidthDp >= 840
     LaunchedEffect(vm.selected) { if (vm.selected.isNotBlank()) vm.updateOpenTabs(OpenTabs.open(vm.openTabs, vm.selected)) }
@@ -397,7 +397,7 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
                                     )
                                 }
                                 ProviderUsageButton(vm)
-                                ActionIcon(Icons.Outlined.Terminal, "Terminal", enabled = vm.session != null) { terminal = !terminal }
+                                ActionIcon(Icons.Outlined.Terminal, "Terminal", enabled = vm.session != null) { vm.terminalView = if (terminal) null else "agent" }
                                 OutlinedButton(
                                     onClick = { workbench = !workbench },
                                     enabled = vm.session != null,
@@ -470,7 +470,7 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
                         if (vm.error.isNotBlank())
                             ErrorNotice(vm.error, onDismiss = { vm.error = "" })
                         UpdateBanner()
-                        if (terminal && vm.session != null) TerminalPanel(vm, onHide = { terminal = false })
+                        if (terminal && vm.session != null) TerminalPanel(vm, onHide = { vm.terminalView = null })
                         if (vm.session != null && conversationAgent.isEmpty()) {
                             AnswerTray(vm) { screen = "questions" }
                             Composer(vm)
@@ -497,7 +497,8 @@ private fun RelayAppContent(vm: RelayModel, shared: Intent?, nativeKeyboardVisib
             listOf(
                 PaletteAction("New session") { screen = "new" },
                 PaletteAction("Open workbench", enabled = vm.session != null) { workbench = true },
-                PaletteAction("Open terminal", enabled = vm.session != null) { terminal = true },
+                PaletteAction("Open agent terminal", enabled = vm.session != null) { vm.terminalView = "agent" },
+                PaletteAction("Open shell", enabled = vm.session != null) { vm.terminalView = "shell" },
                 PaletteAction("Agent tasks", enabled = vm.session != null) { screen = "tasks" },
                 PaletteAction("Relay helper") { helperOpen = true },
                 PaletteAction("Clean up workspace") { cleanup = true },

@@ -479,3 +479,34 @@ Request: "can we make our app work better with agent teams, agents, and swarms? 
 - Fix: `startup-menu.ts` sends one key per verified screen, waits for the menu to change, and repeats a lost key. Enter is only sent with the cursor on the wanted option. Used for the folder trust prompt and the account-copy prompt, in launches and provider restarts.
 - Verify: typecheck and eslint clean; `npm test` 300/300, including lost-Enter and lost-Down cases.
 - Deployed 5c00c0b 2026-12-22: health 200. Live: three `claude-native` launches in new git repos passed the trust prompt and answered their first message. The lost-key case itself is covered by tests only; it did not occur live. The dk2 handoff session (w10:pD5) is open but never received its handoff message. Rollback: release 3d5a06a.
+
+## REQ-037 — Agent terminal cannot be used; hidden prompt lines; prompt lingers after Allow once (2026-12-22)
+- Request (Relay): make the Agent pane interactive including Ctrl keys, distinguish it from Shell, let a cut-off prompt be read in full before approval, and check for stale prompt state. Preserve approval behaviour; do not deploy without asking.
+- Findings:
+  - The Agent pane only observed the terminal; it had no input path.
+  - Lingering prompt: approval accepted 00:36:50.743Z, tool events from 00:36:59, next approval 00:37:57.791Z. The prompt shown between them was left over. Herdr's status at that moment was not recorded, so the cause is inferred.
+- Fix:
+  - `agent-input.ts`, `workbench-terminal.ts`: the agent pane opens in control mode. A second viewer watches and can take control. While an approval or terminal prompt is open, typed text (including letter and digit shortcuts) is refused with a reason, and Enter is held for 2 s after refused typing. Arrows, Enter, Esc, Ctrl keys and `q` pass, so a person can still answer the highlighted choice in the terminal. For a prompt Relay cannot identify, "type anyway" lifts the hold for that prompt only.
+  - Web `AgentPane.tsx`, Android `TerminalPanel.kt`: tinted Agent terminal separate from "Your shell", with a key row (View all, Ctrl, Esc, Tab, arrows, PgUp/PgDn, Enter, Ctrl+C).
+  - Prompt card: Expand, a note when lines are hidden, View all (Ctrl+A), Open terminal. Permission card (`ApprovalContext.tsx`): whole request, working directory, "Show the full request (N lines)".
+  - `runtime.ts`: a block that began before the answer is hidden once the agent progresses (or within 5 s), for at most 120 s.
+
+## REQ-038 — Workbench panes: Files, Queue, Plan, tabs, Assistant (2026-12-22)
+- Request (Relay follow-up): Files sorting, filter, breadcrumbs and compact rows; test the queue end to end and split pending from history; explain the empty Plan; responsive tabs; evaluate the Relay Assistant without removing it.
+- Queue finding: an unconfirmed or running task from a replaced agent process blocked the queue for good (about 43 production sessions had such tasks). Only the current process's work blocks it now. An unconfirmed task from the current process still does, and can be dismissed or queued again.
+- Assistant evidence (production, read-only): 1 conversation and 8 messages in total; 9 notices, the last 2026-12-15. It opens from both the session header and a Workbench tab. Suggestion: keep it in the command palette only. Nothing removed.
+
+## REQ-039 — New session, Settings, Needs attention, cleanup and Archived friction (2026-12-22)
+- Request (Relay follow-ups): explain a disabled Start, consistent names, show the host-default permission, folder search and paging, haptics alignment, Settings navigation, device context, named attention cards, cleanup sort/search and wording, distinguishable archived duplicates and explained counts.
+- Fix: all of the above on web; migration 016 adds device last-seen. Default permission is read from the host's own config and only displayed.
+- Found in review: the haptics checkbox sat above its label because every `label` is a column by default; the Files styles targeted a class that no longer exists.
+- Also found: below 850 px, and in overlay mode at any width, the web Workbench panel was squeezed to 1 px (absolute child placed in a grid column that does not exist there). Fixed for both.
+- Verify (REQ-037 to 039): typecheck and lint clean; 314/314 unit; 88 browser tests pass, 7 fail and also fail on unmodified 62331f7; Android unit tests pass. Not tried on a phone or against a real agent's cut-off prompt. Not deployed.
+
+## REQ-040 — New session stuck with no way to answer in Relay (2026-12-22)
+- Request (Relay): a session started seconds earlier was stuck, with nowhere in the app to answer it.
+- Cause: Claude's folder-trust question in a pane 2 rows high. Claude drew only "No, exit", so the REQ-036 check, which needs both options on screen, never matched and the launch gave up after 20 s. The app showed nothing because an agent without a native session is "observed", which hid the prompt card and failed the terminal's owner check.
+- Immediate: opened the pane at 40 rows, confirmed the cursor was on "Yes, I trust this folder", accepted, and sent the original first message.
+- Fix: `readable-pane.ts` holds a short pane at 100x40 while Claude starts or restarts, then releases it. Unbound sessions now show the prompt card and allow the terminal (gateway, web, Android). A very short pane's card includes the lines above the key hint.
+- Verify: a throwaway launch in a new repo got stuck on the live server; on that session the check failed at 2 rows, then accepted at 40, Claude started, and the pane returned to 2 rows. Unit tests added.
+- Not deployed. Needs a gateway restart and Android 0.1.57.

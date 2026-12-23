@@ -134,6 +134,7 @@ export type Interaction = InteractionInput & {
   source: string;
   status: 'pending' | 'responding' | 'answered' | 'resolved' | 'expired' | 'stale' | 'uncertain';
   response?: unknown;
+  respondedAt?: string;
   leaseUntil: number;
 };
 export const taskInputSchema = z.object({
@@ -160,6 +161,8 @@ export type Task = {
 };
 export type SessionView = Session & {
   pendingCount: number;
+  /** Distinct kinds of the waiting requests, e.g. command-approval. */
+  pendingKinds?: string[];
   queuedCount: number;
   relayName?: string;
   pinned?: boolean;
@@ -280,6 +283,17 @@ export function matchesTaskReceipt(actual: unknown, taskId: string, expected: st
   if (matchesNativePrompt(actual, expected)) return true;
   const marker = `[Relay request ${taskId}]`;
   return typeof actual === 'string' && expected.includes(marker) && actual.includes(marker);
+}
+
+/**
+ * The session is an agent in a Herdr pane whose screen can be shown and answered. An agent stopped
+ * at a startup question has no native session yet, so Relay lists it as observed and "unbound".
+ */
+export function hasTerminal(session: { ownership: string; nativeSessionId: string }) {
+  return (
+    session.ownership === 'herdr-cli' ||
+    (session.ownership === 'observed' && session.nativeSessionId.startsWith('unbound:'))
+  );
 }
 
 export { presentUserMessage, toolLabel } from './presentation.ts';

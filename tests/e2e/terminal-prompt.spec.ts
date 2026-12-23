@@ -56,7 +56,7 @@ test('terminal-only prompt shows the screen and an Esc button at 1440 and 390 px
     const screen = card.getByLabel('Terminal screen (read-only)');
     await expect(screen).toContainText('Publish the release notes to the docs site now?');
     await expect(screen).toContainText('❯ 1. Yes, publish now');
-    await expect(card).toContainText('Press Esc, then send your answer as a normal message.');
+    await expect(card).toContainText('Pick an option above, or use the keys.');
     // Nothing in Relay to answer, so the question tray does not appear.
     await expect(page.locator('.answer-tray')).toHaveCount(0);
     // The card sits above the composer and the page does not scroll sideways.

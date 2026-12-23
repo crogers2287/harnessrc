@@ -44,24 +44,57 @@ export function cleanupCandidates(
   );
 }
 
+export type CleanupSort = 'oldest' | 'newest' | 'name' | 'host';
+export function arrangeCleanup(
+  sessions: SessionView[],
+  { search, sort, host }: { search: string; sort: CleanupSort; host: string },
+  lastOpened: Record<string, string>,
+) {
+  const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const age = (a: SessionView, b: SessionView) =>
+    lastTouched(a, lastOpened) - lastTouched(b, lastOpened);
+  return sessions
+    .filter((s) => {
+      const text = `${sessionLabel(s)} ${s.project} ${s.cwd ?? ''}`.toLowerCase();
+      return (host === 'all' || s.hostId === host) && words.every((w) => text.includes(w));
+    })
+    .sort(
+      (a, b) =>
+        (sort === 'name'
+          ? sessionLabel(a).localeCompare(sessionLabel(b))
+          : sort === 'host'
+            ? a.hostId.localeCompare(b.hostId)
+            : sort === 'newest'
+              ? age(b, a)
+              : 0) || age(a, b),
+    );
+}
+
 export function WorkspaceCleanup({
   sessions,
   openIds,
   lastOpened,
   close,
+  openArchived,
 }: {
   sessions: SessionView[];
   openIds: string[];
   lastOpened: Record<string, string>;
   close: () => void;
+  openArchived: () => void;
 }) {
   const query = useQueryClient();
   const [selected, setSelected] = useState<string[]>([]);
   const [results, setResults] = useState<{ id: string; archived: boolean; reason: string }[]>([]);
   const [review, setReview] = useState(false);
+  const [search, setSearch] = useState('');
+  const [sort, setSort] = useState<CleanupSort>('oldest');
+  const [host, setHost] = useState('all');
   const protectedIds = protectedSessionIds(sessions, openIds);
   const candidates = cleanupCandidates(sessions, openIds, lastOpened);
   const active = selected.filter((id) => candidates.some((s) => s.id === id));
+  const hosts = [...new Set(candidates.map((s) => s.hostId))].sort();
+  const visible = arrangeCleanup(candidates, { search, sort, host }, lastOpened);
   const mutation = useMutation({
     mutationFn: () =>
       api<{ results: typeof results }>('/api/workbench/archive', {
@@ -98,21 +131,63 @@ export function WorkspaceCleanup({
             and terminal ownership.
           </p>
           <div className="wb-notice">
-            Archiving is reversible from History. No shell, native conversation or project file is
+            You can restore anything you archive from{' '}
+            <button type="button" className="wb-linkbutton" onClick={openArchived}>
+              Archived sessions
+            </button>
+            . No shell, native conversation or project file is
             deleted. Other devices' unsaved local drafts are not visible here.
           </div>
           <div className="wb-cleanuphead">
             <strong>Eligible · inactive 30+ days</strong>
             <span className="wb-spacer" />
-            <button type="button" onClick={() => setSelected(candidates.slice(0, 100).map((s) => s.id))}>
-              Select eligible (up to 100)
+            <button type="button" onClick={() => setSelected(visible.slice(0, 100).map((s) => s.id))}>
+              {visible.length === candidates.length
+                ? 'Select eligible (up to 100)'
+                : 'Select shown (up to 100)'}
             </button>
             <button type="button" onClick={() => setSelected([])}>
               Clear
             </button>
           </div>
+          {candidates.length > 0 && (
+            <div className="wb-cleanuptools">
+              <input
+                type="search"
+                aria-label="Search sessions to clean up"
+                placeholder="Search name or folder"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+              <label>
+                Sort
+                <select value={sort} onChange={(e) => setSort(e.target.value as CleanupSort)}>
+                  <option value="oldest">Oldest first</option>
+                  <option value="newest">Newest first</option>
+                  <option value="name">Name</option>
+                  <option value="host">Host</option>
+                </select>
+              </label>
+              {hosts.length > 1 && (
+                <label>
+                  Host
+                  <select value={host} onChange={(e) => setHost(e.target.value)}>
+                    <option value="all">All hosts</option>
+                    {hosts.map((h) => (
+                      <option key={h}>{h}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+          )}
           {candidates.length === 0 && <p className="wb-muted">No eligible sessions.</p>}
-          {candidates.map((s) => (
+          {candidates.length > 0 && !visible.length && (
+            <p className="wb-muted" role="status">
+              No sessions match.
+            </p>
+          )}
+          {visible.map((s) => (
             <label key={s.id} className="wb-cleanuprow">
               <input
                 type="checkbox"
@@ -147,7 +222,11 @@ export function WorkspaceCleanup({
         <div className="wb-dialogfoot">
           {!review ? (
             <>
-              <span className="wb-meta">{active.length} selected</span>
+              <span className="wb-meta">
+                {active.length} selected
+                {active.some((id) => !visible.some((s) => s.id === id)) &&
+                  ', including some hidden by your search'}
+              </span>
               <span className="wb-spacer" />
               <button type="button" onClick={close}>
                 Cancel
@@ -163,7 +242,7 @@ export function WorkspaceCleanup({
             </>
           ) : (
             <div role="group" aria-label="Confirm reversible archive" className="wb-confirm">
-              <span>Archive {active.length} selected sessions? You can restore them from History.</span>
+              <span>Archive {active.length} selected sessions? You can restore them from Archived sessions.</span>
               <span className="wb-spacer" />
               <button type="button" onClick={() => setReview(false)}>
                 Cancel

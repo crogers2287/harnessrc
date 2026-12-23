@@ -83,6 +83,22 @@ export class Auth {
       return this.issue(device.id);
     });
   }
+  private lastSeen = new Map<string, number>();
+  /** Record activity at most once a minute per device. Never fails the request it describes. */
+  seen(id: string) {
+    const now = Date.now();
+    if (now - (this.lastSeen.get(id) ?? 0) < 60_000) return;
+    this.lastSeen.set(id, now);
+    try {
+      this.store.db
+        .prepare(
+          'INSERT INTO device_activity VALUES(?,?) ON CONFLICT(device_id) DO UPDATE SET last_seen=excluded.last_seen',
+        )
+        .run(id, new Date(now).toISOString());
+    } catch {
+      /* Informational only. */
+    }
+  }
   allowed(d: Device, sessionId: string, control = false) {
     if (d.admin) return true;
     const grant = this.store.db

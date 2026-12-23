@@ -30,6 +30,11 @@ class TerminalPromptTest {
             assertFalse(status, terminalPromptEligible(session(status), emptyList(), now))
         assertFalse(terminalPromptEligible(session(ownership = "gateway-native"), emptyList(), now))
         assertFalse(terminalPromptEligible(null, emptyList(), now))
+        // Claude's folder-trust question comes before it has a session of its own.
+        val starting = session(ownership = "observed")
+        assertFalse(terminalPromptEligible(starting, emptyList(), now))
+        starting.data.put("nativeSessionId", "unbound:term")
+        assertTrue(terminalPromptEligible(starting, emptyList(), now))
     }
 
     @Test fun screenTextIsCleanedAndCappedToItsTail() {

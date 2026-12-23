@@ -191,6 +191,7 @@ export async function createGateway(
         return reply.redirect(new URL(url, config.tailnet.endpoint).href, 302);
       return reply.code(401).send({ error: 'Authentication required or expired' });
     }
+    auth.seen(req.device.id);
   });
   app.setErrorHandler((error, req, reply) => {
     const status = error instanceof ZodError ? 400 : ((error as any).statusCode ?? 409);
@@ -259,6 +260,7 @@ export async function createGateway(
     const now = Date.now();
     const blocked = new Set<string>();
     const pending = new Map<string, number>();
+    const kinds = new Map<string, Set<string>>();
     for (const r of store.db
       .prepare(
         "SELECT session_id,status,body FROM interactions WHERE status IN ('pending','answered','responding','uncertain')",
@@ -266,8 +268,11 @@ export async function createGateway(
       .all()) {
       const id = r.session_id as string;
       blocked.add(id);
-      if (r.status === 'pending' && Date.parse(JSON.parse(r.body as string).expiresAt) > now)
-        pending.set(id, (pending.get(id) ?? 0) + 1);
+      if (r.status !== 'pending') continue;
+      const body = JSON.parse(r.body as string);
+      if (Date.parse(body.expiresAt) <= now) continue;
+      pending.set(id, (pending.get(id) ?? 0) + 1);
+      kinds.set(id, (kinds.get(id) ?? new Set()).add(body.type));
     }
     const queued = new Map(
       store.db
@@ -306,6 +311,7 @@ export async function createGateway(
                 ]),
               ),
           pendingCount: pending.get(s.id) ?? 0,
+          pendingKinds: [...(kinds.get(s.id) ?? [])],
           queuedCount: queued.get(s.id) ?? 0,
         };
       });
@@ -481,10 +487,27 @@ export async function createGateway(
   });
   app.get('/api/launch/folders', async (req) => {
     launchAdmin(req);
-    const { profileId, path: folder } = z
-      .object({ profileId: z.string(), path: z.string().optional() })
+    const {
+      profileId,
+      path: folder,
+      search,
+      offset,
+    } = z
+      .object({
+        profileId: z.string(),
+        path: z.string().optional(),
+        search: z.string().max(200).optional(),
+        offset: z.coerce.number().int().min(0).default(0),
+      })
       .parse(req.query);
-    return launcher.folders(profileId, folder);
+    return launcher.folders(profileId, folder, search, offset);
+  });
+  app.get('/api/launch/default-permission', async (req) => {
+    launchAdmin(req);
+    const { profileId, cwd } = z
+      .object({ profileId: z.string(), cwd: z.string().max(4096).optional() })
+      .parse(req.query);
+    return { permission: await launcher.defaultPermission(profileId, cwd) };
   });
   app.post(
     '/api/launch/folders',
@@ -867,7 +890,7 @@ export async function createGateway(
             selected: z.number().int().min(0).max(11),
           }),
         }),
-        z.object({ key: z.enum(['up', 'down', 'enter', 'esc']) }),
+        z.object({ key: z.enum(['up', 'down', 'enter', 'esc', 'ctrl+a', 'q']) }),
       ])
       .parse(req.body);
     return answerTerminalPrompt(runtime, id, req.device.id, body);
@@ -1250,6 +1273,24 @@ export async function createGateway(
     store.audit(req.device.id, 'task.cancel', id, { taskId: task });
     return { task: updated };
   });
+  app.post('/api/sessions/:id/tasks/:task/dismiss', async (req) => {
+    const { id, task } = req.params as { id: string; task: string };
+    check(req, id, true);
+    const updated = runtime.queue.dismiss(id, task);
+    store.audit(req.device.id, 'task.dismiss', id, { taskId: task });
+    return { task: updated };
+  });
+  app.post('/api/sessions/:id/tasks/:task/retry', async (req) => {
+    const { id, task } = req.params as { id: string; task: string };
+    check(req, id, true);
+    const { idempotencyKey } = z
+      .object({ idempotencyKey: z.string().min(16).max(128) })
+      .strict()
+      .parse(req.body);
+    const created = runtime.queue.retry(id, task, idempotencyKey);
+    store.audit(req.device.id, 'task.retry', id, { taskId: task, newTaskId: created.id });
+    return { task: created };
+  });
   app.post('/api/sessions/:id/queue', async (req) => {
     const { id } = req.params as { id: string };
     check(req, id, true);
@@ -1332,9 +1373,15 @@ export async function createGateway(
     return { ok: true };
   });
   app.get('/api/devices', async (req) => {
-    if (!req.device.admin) return { devices: [req.device] };
+    const devices = store.db
+      .prepare(
+        'SELECT d.id,d.name,d.admin,d.revoked,d.created_at,a.last_seen FROM devices d LEFT JOIN device_activity a ON a.device_id=d.id WHERE ? OR d.id=?',
+      )
+      .all(req.device.admin ? 1 : 0, req.device.id)
+      .map((d) => ({ ...d, current: d.id === req.device.id }));
+    if (!req.device.admin) return { devices };
     return {
-      devices: store.db.prepare('SELECT id,name,admin,revoked,created_at FROM devices').all(),
+      devices,
       grants: store.db.prepare('SELECT * FROM grants').all(),
     };
   });

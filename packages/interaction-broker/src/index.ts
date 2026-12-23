@@ -158,6 +158,7 @@ export class InteractionBroker {
           throw new Error('Interaction already claimed');
         i.status = 'responding';
         i.response = response;
+        i.respondedAt = new Date().toISOString();
         this.store.saveInteraction(i);
         this.store.audit(deviceId, 'interaction.respond', i.sessionId, {
           interactionId: id,

@@ -16,6 +16,16 @@ fun actionableRequest(request: JSONObject, now: Long): Boolean =
     request.str("status") in listOf("pending", "responding", "uncertain") &&
         runCatching { Instant.parse(request.str("expiresAt")).toEpochMilli() > now }.getOrDefault(false)
 
+/** Everything the agent sent with a permission request, so nothing is approved unseen. */
+fun approvalContextText(metadata: JSONObject): String {
+    val top = metadata.str("command")
+    val input = metadata.optJSONObject("input")
+    if (top.isNotBlank() || input == null) return top
+    val command = input.opt("command") as? String ?: return if (input.length() == 0) "" else input.toString(2)
+    val rest = JSONObject(input.toString()).apply { remove("command") }
+    return if (rest.length() == 0) command else "$command\n\n${rest.toString(2)}"
+}
+
 @Composable
 fun currentRequests(vm: RelayModel): List<JSONObject> {
     val now = rememberClockUntil(vm.interactions.map { it.str("expiresAt") })

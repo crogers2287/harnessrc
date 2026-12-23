@@ -101,10 +101,12 @@ test('agent pane keys: opted-in host, admin, exact pane, allow-listed keys, audi
     assert.deepEqual(f.mock.keys,[['down','enter']]);
     const audit=f.gateway.store.db.prepare("SELECT count(*) AS n FROM audit WHERE action='workbench.agent_pane.keys'").get() as {n:number};
     assert.equal(audit.n,1);
-    // Raw text, control chords and stale contexts are refused without sending anything.
-    for(const payload of [{key,keys:['ctrl+c']},{key,keys:['hello']},{key:key+'x',keys:['enter']},{key,keys:[]}])
+    // Ctrl chords are keys; raw text, odd chords and stale contexts are refused without sending anything.
+    assert.equal((await f.gateway.app.inject({method:'POST',url,headers:f.headers,payload:{key,keys:['ctrl+a']}})).statusCode,200);
+    assert.deepEqual(f.mock.keys.at(-1),['ctrl+a']);
+    for(const payload of [{key,keys:['ctrl+alt+x']},{key,keys:['y']},{key,keys:['hello']},{key:key+'x',keys:['enter']},{key,keys:[]}])
       assert.notEqual((await f.gateway.app.inject({method:'POST',url,headers:f.headers,payload})).statusCode,200,JSON.stringify(payload));
-    assert.equal(f.mock.keys.length,1);
+    assert.equal(f.mock.keys.length,2);
   }finally{await f.close();}
 });
 test('workbench downloads stream files past the old 20 MiB cap, honor ranges, and listings carry size and mtime',async()=>{

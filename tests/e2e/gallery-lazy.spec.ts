@@ -170,6 +170,7 @@ test('workbench Files tab opens workspace images in a one-item gallery', async (
   await page.locator('.wb-docktabs').getByRole('button', { name: 'Files', exact: true }).click();
   const row = page.locator('.workbench-file-row').filter({ hasText: 'photo.png' });
   await expect(row).toBeVisible();
+  await row.getByRole('button', { name: 'More actions for photo.png' }).click();
   await row.getByRole('button', { name: 'Preview file' }).click();
   await expect(viewer(page)).toBeVisible();
   await expect(viewer(page).locator('.gallery-counter')).toHaveText('1 / 1');

@@ -25,6 +25,7 @@ type Folders = {
   parent: string | null;
   directories: { name: string; path: string }[];
   truncated: boolean;
+  total?: number;
 };
 type Receipt = {
   requestId: string;
@@ -89,6 +90,13 @@ export function NewSession({
   const [browse, setBrowse] = useState(false);
   const [folderPath, setFolderPath] = useState<string>();
   const [typedPath, setTypedPath] = useState('');
+  const [folderSearch, setFolderSearch] = useState('');
+  const [folderOffset, setFolderOffset] = useState(0);
+  const openFolder = (path?: string) => {
+    setFolderPath(path);
+    setFolderSearch('');
+    setFolderOffset(0);
+  };
   const [custom, setCustom] = useState(!!draft.model);
   const profiles = useQuery<{ profiles: Profile[] }>({
     queryKey: ['launch-profiles'],
@@ -105,12 +113,28 @@ export function NewSession({
   // DSH and Zcode create their session with the first message; other harnesses can start empty.
   const needsPrompt = !resuming && (profile?.harness === 'dsh' || profile?.harness === 'zcode');
   const folders = useQuery<Folders>({
-    queryKey: ['folders', profile?.id, folderPath],
+    queryKey: ['folders', profile?.id, folderPath, folderSearch, folderOffset],
+    placeholderData: (old, previous) =>
+      previous?.queryKey[1] === profile?.id && previous?.queryKey[2] === folderPath
+        ? old
+        : undefined,
     queryFn: () =>
       api(
-        `/api/launch/folders?${new URLSearchParams({ profileId: profile!.id, ...(folderPath ? { path: folderPath } : {}) })}`,
+        `/api/launch/folders?${new URLSearchParams({ profileId: profile!.id, ...(folderPath ? { path: folderPath } : {}), ...(folderSearch.trim() ? { search: folderSearch.trim() } : {}), offset: String(folderOffset) })}`,
       ),
     enabled: browse && !!profile,
+  });
+  const defaultPolicy = useQuery<{
+    permission: { name: string; description: string; source: string } | null;
+  }>({
+    queryKey: ['default-permission', profile?.id, draft.cwd],
+    queryFn: () =>
+      api(
+        `/api/launch/default-permission?${new URLSearchParams({ profileId: profile!.id, ...(draft.cwd ? { cwd: draft.cwd } : {}) })}`,
+      ),
+    enabled: !!profile && !draft.permission,
+    refetchOnMount: 'always',
+    retry: false,
   });
   const createFolder = useMutation({
     mutationFn: () =>
@@ -204,8 +228,21 @@ export function NewSession({
     setNewFolder(false);
     createFolder.reset();
     setCustom(false);
-    setFolderPath(undefined);
+    openFolder(undefined);
   };
+  const missing = !profile
+    ? []
+    : [
+        !profile.connected &&
+          `${profile.hostId} is disconnected. Reconnect it or choose another host.`,
+        !draft.cwd && 'Choose a working folder.',
+        custom && !draft.model && 'Enter the custom model ID.',
+        !!draft.permission && !draft.permissionConfirmed && 'Confirm the session permissions.',
+        needsPrompt &&
+          !draft.prompt.trim() &&
+          `Write a first message. ${labels[profile.harness] ?? profile.harness} needs one to start.`,
+      ].filter((reason): reason is string => !!reason);
+  const policy = defaultPolicy.data?.permission;
   return (
     <section className="new-session-page">
       <header className="page-header">
@@ -309,12 +346,14 @@ export function NewSession({
                     </select>
                   </label>
                 )}
-                <div className="field-label">Working folder on {profile.hostId}</div>
+                <div className="field-label">
+                  Working folder on {profile.hostId} <span className="optional">(required)</span>
+                </div>
                 <button
                   className="folder-choice"
                   type="button"
                   onClick={() => {
-                    setFolderPath(draft.cwd || undefined);
+                    openFolder(draft.cwd || undefined);
                     setBrowse(!browse);
                   }}
                   aria-expanded={browse}
@@ -370,53 +409,95 @@ export function NewSession({
                     </label>
                     <button
                       type="button"
-                      onClick={() => setFolderPath(typedPath)}
+                      onClick={() => openFolder(typedPath)}
                       disabled={!typedPath}
                     >
                       Go to folder
                     </button>
                     {folders.isFetching && <p role="status">Opening folder…</p>}
                     {folders.error && <p role="alert">{folders.error.message}</p>}
-                    {folders.data && !folders.isFetching && !folders.error && (
-                      <>
-                        <code className="folder-current">{folders.data.path}</code>
-                        {folders.data.parent && (
+                    {folders.data &&
+                      (!folders.isFetching || folders.isPlaceholderData) &&
+                      !folders.error && (
+                        <>
+                          <code className="folder-current">{folders.data.path}</code>
+                          {folders.data.parent && (
+                            <button type="button" onClick={() => openFolder(folders.data!.parent!)}>
+                              <ArrowLeft size={18} aria-hidden="true" />
+                              Parent folder
+                            </button>
+                          )}
+                          <label>
+                            Search this folder
+                            <input
+                              type="search"
+                              value={folderSearch}
+                              placeholder="Folder name"
+                              autoCapitalize="none"
+                              spellCheck={false}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') e.preventDefault();
+                              }}
+                              onChange={(e) => {
+                                setFolderSearch(e.target.value);
+                                setFolderOffset(0);
+                              }}
+                            />
+                          </label>
+                          {!folders.data.directories.length && (
+                            <p role="status">
+                              {folderSearch.trim()
+                                ? `No folders match “${folderSearch.trim()}”.`
+                                : 'No folders inside this one.'}
+                            </p>
+                          )}
+                          <div className="folder-entries">
+                            {folders.data.directories.map((dir) => (
+                              <button
+                                type="button"
+                                key={dir.path}
+                                onClick={() => openFolder(dir.path)}
+                              >
+                                <Folder size={18} aria-hidden="true" />
+                                <span>{dir.name}</span>
+                                <ChevronRight size={16} aria-hidden="true" />
+                              </button>
+                            ))}
+                          </div>
+                          {(folders.data.truncated || folderOffset > 0) && (
+                            <div className="folder-pages" role="group" aria-label="Folder pages">
+                              <button
+                                type="button"
+                                disabled={!folderOffset}
+                                onClick={() => setFolderOffset(Math.max(0, folderOffset - 500))}
+                              >
+                                Previous
+                              </button>
+                              <span role="status">
+                                {folderOffset + 1}–{folderOffset + folders.data.directories.length}{' '}
+                                of {folders.data.total}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={!folders.data.truncated}
+                                onClick={() => setFolderOffset(folderOffset + 500)}
+                              >
+                                Next
+                              </button>
+                            </div>
+                          )}
                           <button
                             type="button"
-                            onClick={() => setFolderPath(folders.data!.parent!)}
+                            className="primary"
+                            onClick={() => {
+                              setDraft((d) => ({ ...d, cwd: folders.data!.path }));
+                              setBrowse(false);
+                            }}
                           >
-                            <ArrowLeft size={18} aria-hidden="true" />
-                            Parent folder
+                            Use this folder
                           </button>
-                        )}
-                        <div className="folder-entries">
-                          {folders.data.directories.map((dir) => (
-                            <button
-                              type="button"
-                              key={dir.path}
-                              onClick={() => setFolderPath(dir.path)}
-                            >
-                              <Folder size={18} aria-hidden="true" />
-                              <span>{dir.name}</span>
-                              <ChevronRight size={16} aria-hidden="true" />
-                            </button>
-                          ))}
-                        </div>
-                        {folders.data.truncated && (
-                          <p>Showing the first 500 folders. Enter a path to open another.</p>
-                        )}
-                        <button
-                          type="button"
-                          className="primary"
-                          onClick={() => {
-                            setDraft((d) => ({ ...d, cwd: folders.data!.path }));
-                            setBrowse(false);
-                          }}
-                        >
-                          Use this folder
-                        </button>
-                      </>
-                    )}
+                        </>
+                      )}
                   </div>
                 )}
                 <label>
@@ -485,7 +566,7 @@ export function NewSession({
                       }))
                     }
                   >
-                    <option value="">Use host default</option>
+                    <option value="">Use host default{policy ? ` (${policy.name})` : ''}</option>
                     {(profile.permissions ?? []).map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name}
@@ -494,7 +575,18 @@ export function NewSession({
                   </select>
                   <small>
                     {profile.permissions?.find((p) => p.id === draft.permission)?.description ??
-                      'Uses the agent’s configured permission policy.'}
+                      (defaultPolicy.isPending
+                        ? 'Checking what this host uses by default…'
+                        : policy
+                          ? `${policy.description} ${
+                              {
+                                profile: 'Set by this Relay launch profile.',
+                                project: 'Set by this project’s own settings.',
+                                host: `Set in the agent’s settings on ${profile.hostId}.`,
+                                agent: 'This is the agent’s built-in default.',
+                              }[policy.source] ?? ''
+                            }`
+                          : 'Relay cannot confirm this agent’s default policy. Pick a preset above if you need a specific one.')}
                   </small>
                 </label>
                 {draft.permission && (
@@ -522,7 +614,8 @@ export function NewSession({
                 )}
                 <label>
                   <span>
-                    First message{!needsPrompt && <span className="optional"> (optional)</span>}
+                    First message
+                    <span className="optional"> {needsPrompt ? '(required)' : '(optional)'}</span>
                   </span>
                   <textarea
                     rows={3}
@@ -540,7 +633,7 @@ export function NewSession({
                   <input
                     value={draft.name}
                     maxLength={80}
-                    placeholder={draft.cwd.split('/').at(-1) || 'Project name'}
+                    placeholder={draft.cwd.split('/').at(-1) || 'Session name'}
                     onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
                   />
                 </label>
@@ -558,7 +651,6 @@ export function NewSession({
               {attempted && !receipt && !launch.isPending && (
                 <p role="status">Checking the saved launch request…</p>
               )}
-              {!profile.connected && <p role="status">{profile.hostId} is disconnected.</p>}
               {receipt && (
                 <div className="launch-recovery">
                   <button type="button" onClick={back}>
@@ -585,16 +677,21 @@ export function NewSession({
                   Retry saved request
                 </button>
               )}
+              {!frozen && missing.length > 0 && (
+                <div className="launch-missing" id="launch-missing" role="status">
+                  <strong>To start this session:</strong>
+                  <ul>
+                    {missing.map((reason) => (
+                      <li key={reason}>{reason}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               <div className="launch-action">
                 <button
                   className="primary"
-                  disabled={
-                    frozen ||
-                    !profile.connected ||
-                    !draft.cwd ||
-                    (needsPrompt && !draft.prompt.trim()) ||
-                    (custom && !draft.model)
-                  }
+                  disabled={frozen || missing.length > 0}
+                  aria-describedby={missing.length > 0 ? 'launch-missing' : undefined}
                   type="submit"
                 >
                   {frozen ? (

@@ -5,6 +5,8 @@ import { MockHarness } from '@harnessrc/testing';
 import { createGateway } from '../apps/gateway/src/server.ts';
 import { configSchema } from '../apps/gateway/src/config.ts';
 const port = Number(process.env.RC_E2E_PORT || 4080);
+// Stands in for the Herdr CLI's terminal streams.
+process.env.RC_HERDR_BINARY = path.resolve('tests/e2e/fixtures/fake-herdr.mjs');
 const dir = await mkdtemp(path.join(tmpdir(), 'relay-e2e-'));
 await mkdir('.data', { recursive: true, mode: 0o700 });
 await writeFile('.data/e2e-directory', dir, { mode: 0o600 });
@@ -55,6 +57,7 @@ const config = configSchema.parse({
     { id: 'demo', name: 'Demo host', localFiles: true, socket: path.join(dir, 'herdr.sock') },
     { id: 'cli', name: 'CLI host', socket: path.join(dir, 'herdr-cli.sock') },
   ],
+  workbenchTerminalHosts: ['cli'],
   transcripts: {
     claude: transcripts,
     codex: transcripts,

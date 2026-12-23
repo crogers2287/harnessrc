@@ -181,8 +181,9 @@ export class HerdrClient extends EventEmitter {
     const a = agentSchema.parse(agent);
     if (
       a.terminal_id !== session.terminalId ||
-      a.agent_session?.value !== session.nativeSessionId ||
-      a.agent_session?.kind !== session.nativeSessionKind
+      // An agent stopped at a startup question has no native session yet; see sessionFromAgent.
+      (a.agent_session?.value ?? `unbound:${a.terminal_id}`) !== session.nativeSessionId ||
+      (a.agent_session?.kind ?? 'id') !== session.nativeSessionKind
     )
       throw new HerdrError('session_replaced', 'Session owner changed');
     return a;

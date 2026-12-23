@@ -78,6 +78,12 @@ export function filterSessions(
     );
 }
 
+/** Subagent sessions are reached through their parent, so lists and counts leave them out. */
+export function topLevelSessions(sessions: SessionView[]) {
+  const ids = new Set(sessions.map((s) => s.id));
+  return sessions.filter((s) => !s.parentSessionId || !ids.has(s.parentSessionId));
+}
+
 /** Groups keep the list's order: a directory sits where its most recent session would. */
 export function groupByCwd(sessions: SessionView[]) {
   const groups = new Map<string, SessionView[]>();
